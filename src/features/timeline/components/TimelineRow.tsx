@@ -8,6 +8,8 @@ import type { Agent } from "@/features/agents/lib/agentState";
 import { TimelineToolIcon } from "./TimelineToolIcon";
 import { WaitCard } from "./WaitCard";
 import { ImageGenerationCard } from "./ImageGenerationCard";
+import { ComputerUseCard } from "./ComputerUseCard";
+import { isComputerUseTool } from "../lib/computerUseDisplay";
 import { RunActivityIcon } from "./RunActivityIcon";
 import { isImageGenerationTool } from "../lib/imageGenerationDisplay";
 import React from "react";
@@ -634,6 +636,8 @@ export const TimelineRow: React.FC<TimelineRowProps> = ({
         <div className={TIMELINE_FLOW_CONTENT_CLASS_NAME}>
           {waitNode ? inlineRow(toolIcon, <WaitCard node={waitNode} active={Boolean(interaction?.conversationActive)} />, true) : (toolGroup?.nodes || (node ? [node] : [])).every(isImageGenerationTool) ? (
             inlineRow(toolIcon, <ImageGenerationCard nodes={toolGroup?.nodes || [node!]} />)
+          ) : (toolGroup?.nodes || (node ? [node] : [])).every(isComputerUseTool) ? (
+            inlineRow(toolIcon, <ComputerUseCard nodes={toolGroup?.nodes || [node!]} />)
           ) : node?.toolName === "run_query" && node.relatedChat && node.relatedChat.chatId !== interaction?.surfaceContext?.chatId ? (
             inlineRow(toolIcon, <RelatedChatCards nodes={[node]} agents={agents} />)
           ) : <ToolPill node={node} toolGroup={toolGroup} icon={iconSlot(toolIcon)} />}

@@ -27,6 +27,8 @@ BOT 聊天沿用普通对话布局，不增加主聊天／分身标识、返回�
 
 Native `wait` 使用 `tool.wait/tool.wait.update` 投影同 Run 等待，时间线使用独立小卡片按绝对期限本地倒计时，不显示参数表或折叠控件。说明只取本次调用的 description（实时事件优先，其次调用参数），不回退工具定义说明；结束后按结果 `reason` 显示结束原因并移除倒计时、进度条和按钮。“立即继续”仅在根 Run 等待的卡片 hover、键盘聚焦或提交中显示，不经过输入框，直接向 `/api/steer` 发送空白 steer；Platform 把它当作正文为空的普通 steer，回显的 `request.steer` 没有内容，沿用既有规则不渲染用户消息，结果带 `continued: true` 时卡片显示“已立即继续”。等待中的输入框发送仍直接 steer（BOT 聊天走 `/api/send`），只进入待消费队列，不代替等待项作答；attach 的 `seq:0` 快照不修改续传 cursor，冷回放与导出不保留等待过程。
 
+电脑控制工具 `computer_*` 在时间线使用独立卡片：保留各步工具胶囊，并把每步结果里保存到当前 Chat 的截图排成一条可横向滚动的缩略图，标注应用名和动作摘要，最新一张高亮。卡片只读取工具结果的 `app`、`action`、`screenshot`，截图走既有 Chat 资源鉴权与预览；授权、权限和执行都在 Platform 与 Desktop，WebClient 不参与。
+
 ## 2. 技术栈
 - 框架：React 18
 - 语言：TypeScript

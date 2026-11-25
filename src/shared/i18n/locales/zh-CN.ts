@@ -490,6 +490,8 @@ export const zhCNMessages = {
   "timeline.image.previous": "查看前面的图片",
   "timeline.image.next": "查看更多图片",
   "timeline.image.title": "图像生成",
+  "timeline.computer.title": "电脑控制",
+  "timeline.computer.screenshots": "操作截图",
   "timeline.image.preparing": "正在准备绘图…",
   "timeline.image.generation": "正在生成图片…",
   "timeline.image.edit": "正在编辑图片…",

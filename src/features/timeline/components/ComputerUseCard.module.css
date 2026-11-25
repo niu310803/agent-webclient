@@ -1,0 +1,51 @@
+.root {
+  width: 100%;
+  min-width: 0;
+}
+
+.strip {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 240px;
+  gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 0 8px;
+}
+
+.strip:focus-visible {
+  outline: 2px solid var(--accent-electric);
+  outline-offset: 2px;
+}
+
+.shot {
+  position: relative;
+  width: 240px;
+  height: 150px;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--line-subtle);
+  background: var(--bg-subtle);
+}
+
+.shot[data-latest="true"] {
+  border-color: var(--accent-electric);
+}
+
+.caption {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 2;
+  max-width: calc(100% - 16px);
+  padding: 2px 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 55%);
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}

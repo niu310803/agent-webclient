@@ -490,6 +490,8 @@ export const enUSMessages = {
   "timeline.image.previous": "View previous images",
   "timeline.image.next": "View more images",
   "timeline.image.title": "Image generation",
+  "timeline.computer.title": "Computer control",
+  "timeline.computer.screenshots": "Step screenshots",
   "timeline.image.preparing": "Preparing to draw…",
   "timeline.image.generation": "Generating image…",
   "timeline.image.edit": "Editing image…",
