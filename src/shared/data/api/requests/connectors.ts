@@ -33,9 +33,11 @@ export async function getAdminAgentConnectors(agentKey: string, signal?: AbortSi
   const response = await requestJson<AdminAgentDetailResponse>(withQuery(endpoint.path, endpointQuery(endpoint, agentKey)), { cache: "no-store", ...(signal ? { signal } : {}) });
   if (!response.data.connectorBindings) throw new Error("Agent connector bindings unavailable");
   const bindings = response.data.connectorBindings;
+  const privateIds = bindings.filter(item => item.source === "private" && !item.pendingRemoval).map(item => item.id);
   // The mounting workflow still consumes the write endpoint's selection DTO.
   return { ...response, data: {
     agentKey: response.data.key,
+    ...(privateIds.length ? { privateConnectorIds: privateIds } : {}),
     connectorIds: bindings.filter(item => !item.pendingRemoval).map(item => item.id),
     presetConnectorIds: bindings.filter(item => item.source === "preset" && !item.pendingRemoval).map(item => item.id),
     declaredConnectorIds: bindings.filter(item => item.source === "agent" && !item.pendingRemoval).map(item => item.id),
@@ -57,11 +59,14 @@ export function getConnectorSkillDetail(id: string, skillId: string): Promise<Ap
   return requestJson(withQuery(dataEndpoints.adminConnectorSkillDetail.path, endpointQuery(dataEndpoints.adminConnectorSkillDetail, { id, skillId })));
 }
 
-export function getConnectorDefinition(target: ConnectorDefinitionTarget): Promise<ApiResponse<ConnectorDefinition>> {
-  return requestJson<ConnectorDefinition>(withQuery(
+export function getConnectorDefinition(target: ConnectorDefinitionTarget, signal?: AbortSignal): Promise<ApiResponse<ConnectorDefinition>> {
+  const path = withQuery(
     dataEndpoints.adminConnectorDetail.path,
     endpointQuery(dataEndpoints.adminConnectorDetail, target),
-  ));
+  );
+  return signal
+    ? requestJson<ConnectorDefinition>(path, { signal, cache: "no-store" })
+    : requestJson<ConnectorDefinition>(path);
 }
 
 export function updateConnectorDefinition(params: UpdateConnectorDefinitionRequest): Promise<ApiResponse<ConnectorDefinition>> {
@@ -158,9 +163,11 @@ export function connectConnector(id: string, signal?: AbortSignal): Promise<ApiR
   return requestJson(withQuery(endpoint.path, endpointQuery(endpoint, id)), { method: endpoint.method, cache: "no-store", signal, retryUnauthorized: false });
 }
 
-export function checkConnectorConnection(id: string, signal?: AbortSignal): Promise<ApiResponse<ConnectorAuthSession>> {
+export function checkConnectorConnection(id: string, signal?: AbortSignal, component?: string): Promise<ApiResponse<ConnectorAuthSession>> {
   const endpoint = dataEndpoints.connectorCheck;
-  return requestJson(withQuery(endpoint.path, endpointQuery(endpoint, id)), { method: endpoint.method, cache: "no-store", signal, retryUnauthorized: false });
+  return requestJson(withQuery(endpoint.path, endpointQuery(endpoint, { id, ...(component ? { component } : {}) })), {
+    method: endpoint.method, cache: "no-store", signal, retryUnauthorized: false, suppressAuthRedirect: true,
+  });
 }
 
 /** Direct HTTP keeps private values out of data-request debug frames and query caches.

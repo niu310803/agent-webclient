@@ -30,6 +30,7 @@ const runtimeConfigEnvKeys = [
   'CONVERSATION_EXPORT_ASSET_ORIGIN',
   'BRAND_ID',
   'VOICE_ENABLED',
+  'DICTATION_ENABLED',
 ];
 
 function parseEnvFileContent(content) {
@@ -112,6 +113,13 @@ function isSseQueryRequest(req) {
   return url === '/api/query' || url.startsWith('/api/query?');
 }
 
+function rewriteSameOrigin(proxyReq, req, target) {
+  const origin = req.headers.origin;
+  if (origin === `http://${req.headers.host}` || origin === `https://${req.headers.host}`) {
+    proxyReq.setHeader('Origin', new URL(target).origin);
+  }
+}
+
 function createSameOriginWsProxyRule(contextPath) {
   return {
     context: [contextPath],
@@ -120,10 +128,7 @@ function createSameOriginWsProxyRule(contextPath) {
     ws: true,
     onProxyReqWs(proxyReq, req) {
       // Check the incoming browser origin before rewriting it for the upstream.
-      const origin = req.headers.origin;
-      if (origin === `http://${req.headers.host}` || origin === `https://${req.headers.host}`) {
-        proxyReq.setHeader('Origin', new URL(apiTarget).origin);
-      }
+      rewriteSameOrigin(proxyReq, req, apiTarget);
     },
   };
 }
@@ -304,6 +309,7 @@ module.exports = (env, argv) => {
           changeOrigin: true,
           ws: true,
         },
+        createSameOriginWsProxyRule('/api/dictation/ws'),
         createSameOriginWsProxyRule('/api/voice/ws'),
         createSameOriginWsProxyRule('/api/terminal/ws'),
         {

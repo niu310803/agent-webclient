@@ -67,7 +67,7 @@ class MockWebSocket {
 		this.emit("close", { code: code ?? 1000, reason: reason ?? "", wasClean: true });
 	}
 
-	open(sendHandshake = true): void {
+	open(sendHandshake = true, observeReceipt = false): void {
 		this.readyState = MockWebSocket.OPEN;
 		this.emit("open");
 		if (sendHandshake) {
@@ -76,6 +76,7 @@ class MockWebSocket {
 				type: "connected",
 				data: {
 					protocolVersion: 2,
+					...(observeReceipt ? { observeReceipt } : {}),
 					sessionId: "ws-test-session",
 					serverTime: 1_786_890_000_000,
 					liveness: { heartbeatIntervalMs: 30_000, silenceTimeoutMs: 100_000 },
@@ -311,6 +312,44 @@ describe("WsClient", () => {
 			code: 0,
 			data: { items: ["agent-a"] },
 		});
+	});
+
+	it("reuses the complete directory for a delayed sidebar preview and rediscovers devices after a change", async () => {
+		const client = createClient();
+		const directory = client.request({ type: "/api/agents", payload: { scope: "all" } });
+		const socket = MockWebSocket.instances[0];
+		socket.open();
+		async function reply(type: string, data: unknown, targetDeviceId?: string) {
+			await waitForSentFrame(socket);
+			const frame = JSON.parse(socket.sent.shift()!);
+			expect(frame.type).toBe(type);
+			expect(frame.targetDeviceId).toBe(targetDeviceId);
+			expect(frame.payload).not.toHaveProperty("reuseAgentDirectory");
+			socket.message(JSON.stringify({ frame: "response", type, id: frame.id, code: 0, data }));
+		}
+		await reply("/api/agents", [{ key: "hidden", visibilityScopes: ["internal"], source: "remote", deviceId: "2" }]);
+		await directory;
+		const nav = client.request({ type: "/api/agents", payload: { scope: "nav", hasWorkspace: false } });
+		await reply("/api/agents", []);
+		await nav;
+		jest.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+		const filters = { hasWorkspace: false, limit: 9, pinned: false };
+		const preview = () => client.request({ type: "/api/chats", payload: filters, reuseAgentDirectory: true });
+		const first = preview();
+		await reply("/api/chats", [{ chatId: "same" }]);
+		await reply("/api/chats", [{ chatId: "same" }], "2");
+		expect((await first).data).toEqual([{ chatId: "~2~same" }, { chatId: "same" }].sort((a, b) => a.chatId.localeCompare(b.chatId)));
+
+		const stale = client.request({ type: "/api/agents", payload: { scope: "all" } });
+		await waitForSentFrame(socket);
+		socket.message(JSON.stringify({ frame: "push", type: "agents.changed", data: {} }));
+		await reply("/api/agents", [{ key: "old", source: "remote", deviceId: "3" }]);
+		await stale;
+		const refreshed = preview();
+		await reply("/api/agents", []);
+		await reply("/api/chats", []);
+		expect((await refreshed).data).toEqual([]);
+		expect(socket.sent).toHaveLength(0);
 	});
 
 	it("handles inbound requests and returns a flat response with the same id and type", async () => {
@@ -622,6 +661,46 @@ describe("WsClient", () => {
 		expect(error).toMatchObject({ code: "WS_DISCONNECTED" });
 		expect(error.message).toContain("surface_unavailable");
 		expect(error.message).not.toMatch(/access token|令牌/i);
+	});
+
+	it("accepts a silent attach on an older Platform without waiting for a receipt", async () => {
+		const { PlatformRunTransport } = await import("./platformRunTransport");
+		const client = createClient();
+		const transport = new PlatformRunTransport(async () => client);
+		const execution = transport.subscribe({ runId: "run", chatId: "chat", lastSeq: 42,
+			owner: { kind: "agent", agentKey: "agent" }, onEvent: jest.fn() });
+		await waitForSocketCount(1);
+		const socket = MockWebSocket.instances[0];
+		socket.open();
+		const frame = JSON.parse(await waitForSentFrame(socket));
+		expect(frame).not.toHaveProperty("observeReceipt");
+		await expect(execution.identity).resolves.toMatchObject({ runId: "run", chatId: "chat", lastSeq: 42 });
+		socket.message(JSON.stringify({ frame: "stream", id: frame.id, reason: "done", lastSeq: 42 }));
+		await expect(execution.completion).resolves.toEqual({ reason: "done", lastSeq: 42 });
+	});
+
+	it.each(["/api/query", "/api/attach"])("binds %s once before stream events and terminal", async (type) => {
+		const client = createClient();
+		const received: string[] = [];
+		const receipt = { chatId: "chat", runId: "run", streamId: "s1" };
+		client.stream({
+			type, payload: type === "/api/attach" ? { runId: "run" } : { message: "hello" },
+			onObserving: data => { expect(data).toEqual(receipt); received.push("observing"); },
+			onEvent: event => received.push(event.type),
+			onDone: reason => received.push(reason),
+		});
+		const socket = MockWebSocket.instances[0];
+		socket.open(true, true);
+		const { id, observeReceipt } = JSON.parse(await waitForSentFrame(socket));
+		expect(observeReceipt).toBe(true);
+		const ack = JSON.stringify({ frame: "response", type, id, code: 0, data: { status: "observing", ...receipt } });
+		socket.message(ack);
+		socket.message(ack);
+		expect(received).toEqual(["observing"]);
+		socket.message(JSON.stringify({ frame: "stream", id, streamId: "s1", event: { type: "run.start", timestamp: 1710000000006 } }));
+		socket.message(JSON.stringify({ frame: "stream", id, streamId: "s1", reason: "done" }));
+		socket.message(ack);
+		expect(received).toEqual(["observing", "run.start", "done"]);
 	});
 
 	it("routes stream frames and completes on done", async () => {

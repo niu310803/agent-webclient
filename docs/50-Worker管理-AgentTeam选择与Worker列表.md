@@ -1,7 +1,7 @@
 # AgentTeam选择与Worker列表
 
 ## 当前状态
-Worker 是对话选择和历史归属的内部模型，继续兼容 Agent 与 Team。独立左侧导航展示普通对话和项目：Agent 的导航摘要中 `workspaceDir` 非空时归入项目，省略或为空时归入普通智能体。Platform 会为使用 `@root` 或未配置 Workspace 的 Agent 省略该字段。分类与名称、CODER/KBASE 模式无关。置顶、未读、pending awaiting、active run 等状态继续消费现有协议。
+Worker 是对话选择和历史归属的内部模型，继续兼容 Agent 与 Team。独立左侧导航展示普通对话和项目：本机 Agent 按导航摘要中的 `workspaceDir` 判断项目，远端按 `hasWorkspace` 判断。Platform 会为使用 `@root` 或未配置 Workspace 的 Agent 省略该字段。分类与名称、CODER/KBASE 模式无关。置顶、未读、pending awaiting、active run 等状态继续消费现有协议。
 
 会话预览与 Worker 预览在 pending awaiting 时只显示对应等待标签，不同时显示 running 动画图标；没有 awaiting 的运行中会话仍显示 running 图标。此规则仅控制展示，不改变 awaiting 所属 Run 的活动状态、运行控制或导航关注状态。
 
@@ -15,7 +15,9 @@ Worker 是对话选择和历史归属的内部模型，继续兼容 Agent 与 Te
 - 展示 pending awaiting、active run、最近对话和 worker 状态。
 
 ## 核心流程
-应用启动、侧栏刷新和 Agent 创建完成后，`readSidebarAgents` 并行读取 `scope=nav&hasWorkspace=false` 的普通 Agent 和 `hasWorkspace=true` 的完整项目目录，均不包含 Team。项目请求不设置 nav scope，避免排除有工作目录的 KBASE Agent。两份目录各携带 `includeChats=5&chatsPinned=false`；协调层保留后端顺序、补齐嵌套摘要的 owner。Team 的模型和历史归属仍保留，Copilot scope 与回退规则继续按 Agent 数量判断。
+首页、侧栏刷新和项目创建完成后，`readSidebarAgents` 使用一次 `/api/agents` 读取 `scope=all`。初始加载携带 `includeChats=5&chatsPinned=false`。普通导航只收录 `visibilityScopes` 含 `nav` 的条目，项目收录所有有工作区的条目。本地项目使用 `workspaceDir`，远端目录用 `hasWorkspace` 标记项目。两组分别保留服务端顺序。旧 Platform 的普通摘要缺少可见范围时，客户端补查 `scope=nav&hasWorkspace=false`，项目仍取首次响应。一次读取要求本机 Platform 的目录摘要也返回有效 `visibilityScopes`。Copilot 继续使用自己的 scope 与回退规则。
+
+直连 Platform 的 WebSocket 在完整目录返回时记录其中所有远端设备 ID。首次加载普通聊天预览时复用该连接的设备集合，分别读取本机和每台远端的 `/api/chats`，再按更新时间合并和截取。空集合只读本机。连接关闭或收到 `agents.changed` 时清除设备记录，独立历史、手动刷新或翻页时的全局聊天查询自行发现设备。
 
 导航目录与当前智能体详情在数据结构上分离。`agents: AgentSummary[]` 保存 `/api/agents` 的导航快照，`currentAgent: Agent | null` 独立保存 `/api/agent` 的当前定义；列表刷新只替换导航集合，不合并、清空或覆盖当前定义，列表中的同名字段也不能覆盖当前定义。New Chat、导航刷新和创建 Agent 后的刷新均遵守此边界，不依赖请求到达顺序。
 
@@ -24,6 +26,8 @@ Worker 是对话选择和历史归属的内部模型，继续兼容 Agent 与 Te
 `SidebarAgentNavigation` 默认以 `state.workerRows` 顺序展示项目。项目标题与普通对话行左侧对齐，项目内会话只增加 12px 缩进，各项目可独立展开。普通 Agent 通过“对话”标题内的选择器作为新对话目标；按时间/名称排序控制位于新对话图标前，只排序普通会话预览。
 
 Projects、各 Project 内的 Chats、普通 Chats 与 Bots 均支持直接拖动现有行进行组内排序，不增加拖拽按钮；项目只从标题行拖动，聊天行不会触发项目拖动。目标行上／下半部决定插入前／后，拖动显示插入线，取消时保留原顺序；聚焦行后也可用 `Alt+↑/↓` 调整。更多菜单和新建按钮保持原交互。手动顺序作为当前浏览器偏好存入 localStorage，按后端身份和列表（含 project Agent key）隔离，刷新与折叠后保留；新增项沿用默认顺序追加，分页或临时不可见项不丢失已存位置。普通 Chats 重新选择按时间／名称排序会清除其手动顺序。拖拽不跨组移动，不修改 Chat owner、Agent 管理顺序、后端置顶协议或 History。
+
+有机器人分组时，普通对话将可见、无工作区的 Agent key 作为 `agentKeys` 批量传给 `/api/chats`。直连 Platform 按设备拆分，向每台相关设备发送一次，设备内只有一个 owner 时沿用 `agentKey`。Platform 在截取 `limit` 前应用 owner、工作区和置顶筛选。本地与远端的同名 Agent 分别查询，合并后再截取全局预览。旧后端忽略批量字段时，客户端核对返回的 owner；只有不相关聊天占满一页才扩大读取，扩大到四倍仍不足时，首次加载复用目录中已完整返回的本机会话，仅为剩余 owner 补读。
 
 普通预览独立请求 `/api/chats?hasWorkspace=false&pinned=false`，初始显示 8 条，每次“查看更多”增加 8 条，最多 24 条。项目初始显示 5 条，每次增加 5 条，最多 20 条；展开请求使用 `agentKey` 和 `pinned=false`。分页多读取 1 条判断是否还有下一批，不改变完整历史目录。过期目录和乱序响应被丢弃，合并摘要时保留运行态并按当前平台置顶顺序校准。
 
@@ -59,7 +63,7 @@ Projects、各 Project 内的 Chats、普通 Chats 与 Bots 均支持直接拖�
 
 主要对话身份只取 `/api/agents` 的 `primaryChat`，不由最近会话、置顶或预览列表推断，不受 `includeChats=5` 和 `chatsPinned=false` 限制；摘要合入共享 Chat 状态，实时 Push 更新回复和运行状态。普通导航仍按原预览顺序展示。`chat.primary.changed` 会失效导航缓存并刷新目录，归档、删除也重新对账指针。
 
-已有 Primary 的 Agent 点击名称只触发 `agent:load-chat` 加载其 `primaryChat.chatId`，沿用该 Chat 继续聊天，不进入 New Chat，也不修改 Primary 指针。没有 Primary 的 Agent 显示「暂无对话」，点击可进入 New Chat；仅这类 Agent 在主要模式首次 query 时发送 `primary:true`，包含上传占位 Chat 的首次发送。已有 Chat 的后续 query 不重复携带该字段，活动 Run 与指针争用仍由 Platform 校验。通过「显示历史」仍可查看全部会话，切回完整导航恢复 Pinned、普通对话与项目分组。
+已有 Primary 的 Agent 点击名称只触发 `agent:load-chat` 加载其 `primaryChat.chatId`，沿用该 Chat 继续聊天，不进入 New Chat，也不修改 Primary 指针。没有 Primary 的 Agent 显示「暂无对话」，点击可进入 New Chat。通过「显示历史」仍可查看全部会话，切回完整导航恢复 Pinned、普通对话与项目分组。
 
 ## 统一 Chat 置顶
 
@@ -81,4 +85,4 @@ Composer 可用性以全局 agentAvailability 为唯一来源，按 Agent 隔离
 主要对话导航仅显示智能体的 Primary 摘要，不挂载 openedBy 子 Chat 列表。悬停或键盘聚焦智能体时显示“…”菜单，菜单包含历史聊天、智能体配置与清空主聊天；历史聊天合并该 Agent 自身会话和 `/api/chats?openedBy=<agentKey>` 返回的工作会话，跨 Agent 的子 Chat 也保留入口。清空只允许无活动 Run、无待处理交互的 Primary，确认后复用归档接口并清除 Primary 指针，历史保留在归档；清空当前可见主 Chat 时进入该智能体的新会话，其他 Chat 不受影响。
 
 
-主要对话模式只作用于显式 `mode: GENERAL` 的智能体，导航不显示“主要对话”标题。其他模式继续展示原有会话／项目分组、置顶、预览和新建入口，展开与折叠导航使用同一范围；普通预览只读取保留在普通导航的 Agent，避免 GENERAL 的最近会话挤占列表。文字和语音的 `primary:true` 创建意图也仅允许 GENERAL，模式缺失时不推断。收件箱入口位于 Settings 菜单，待收取计数复用原有刷新规则；Quick Actions 保持自动化、知识库、记忆三项布局。
+主要对话模式只作用于显式 `mode: GENERAL` 的智能体，导航不显示“主要对话”标题。其他模式继续展示原有会话／项目分组、置顶、预览和新建入口，展开与折叠导航使用同一范围；普通预览只读取保留在普通导航的 Agent，避免 GENERAL 的最近会话挤占列表。侧栏 Settings 菜单不再提供收件箱入口，待收取计数角标随入口一并移除，收件箱只保留 `/mailbox` 直达路由；Quick Actions 保持自动化、知识库、记忆三项布局。

@@ -3,6 +3,7 @@ export interface GetChatsOptions {
  lastRunId?: string;
   openedBy?: string;
   agentKey?: string;
+  agentKeys?: string[];
   mode?: string;
   hasWorkspace?: boolean;
   pinned?: boolean;
@@ -25,6 +26,7 @@ export interface DeriveChatResponse {
   sourceRunId: string;
   lastRunId: string;
   copiedRuns: number;
+  unavailableResources?: string[];
   createdAt: number;
   updatedAt: number;
 }

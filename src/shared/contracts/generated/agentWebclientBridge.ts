@@ -1,6 +1,6 @@
 // Generated from src/shared/contracts/agent-webclient-bridge.ts.
 // Do not edit this mirror directly.
-// sha256:4702910863c6c629aebd6c1efbf5f641858067fa80697a4c72c9897b2c31629c
+// sha256:950188146a7d096bef1d3517e9c4cf76cc371e3a3fdb5861473932de67b8b504
 
 /**
  * Canonical Desktop <-> Agent WebClient bridge contract.
@@ -146,6 +146,9 @@ export const AGENT_WEBCLIENT_WORKPANEL_DOCUMENT_EDIT_MODE_VERSION = 1 as const;
 export const AGENT_WEBCLIENT_WORKPANEL_FILE_LOCATION_ACTION =
   "workPanel.file.revealLine" as const;
 export const AGENT_WEBCLIENT_WORKPANEL_FILE_LOCATION_VERSION = 1 as const;
+export const AGENT_WEBCLIENT_WORKPANEL_BTW_ACTION =
+  "workPanel.btw.dispatch" as const;
+export const AGENT_WEBCLIENT_WORKPANEL_BTW_VERSION = 1 as const;
 export const AGENT_WEBCLIENT_COMPOSER_DRAFT_ACTION =
   "workPanel.composer.insertDraft" as const;
 export const AGENT_WEBCLIENT_COMPOSER_DRAFT_VERSION = 1 as const;
@@ -217,6 +220,16 @@ export type AgentWebclientWorkPanelDocumentEditModeAction = {
   action: typeof AGENT_WEBCLIENT_WORKPANEL_DOCUMENT_EDIT_MODE_ACTION;
   version: typeof AGENT_WEBCLIENT_WORKPANEL_DOCUMENT_EDIT_MODE_VERSION;
   enabled: boolean;
+};
+
+export type AgentWebclientWorkPanelBtwOperation =
+  | "copy-latest-answer"
+  | "new-branch";
+
+export type AgentWebclientWorkPanelBtwAction = {
+  action: typeof AGENT_WEBCLIENT_WORKPANEL_BTW_ACTION;
+  version: typeof AGENT_WEBCLIENT_WORKPANEL_BTW_VERSION;
+  operation: AgentWebclientWorkPanelBtwOperation;
 };
 
 export type WorkPanelFileLocation = { line: number; revision: number };
@@ -886,6 +899,13 @@ export function readAgentWebclientHeaderLayoutBootstrap(search: string): AgentWe
 }
 
 // Independent native export capability; pages exchange identities and opaque leases, never paths.
+// A single physical click in the active Desktop main Chat can preview its literal host file link.
+export const HOST_FILE_LINK_GLOBAL = "__AGENT_WEBCLIENT_HOST_FILE_LINK__" as const;
+export const HOST_FILE_LINK_CHANNEL = "chatWorkPanel.openClickedHostFile" as const;
+export interface HostFileLinkBridge {
+  open(href: string, chatId: string, agentKey: string): Promise<boolean>;
+}
+
 export const ARTIFACT_DRAG_GLOBAL = "__AGENT_WEBCLIENT_ARTIFACT_DRAG__" as const;
 export const ARTIFACT_DRAG_PREPARE_CHANNEL = "artifacts.drag.prepare" as const;
 export const ARTIFACT_DRAG_START_CHANNEL = "artifacts.drag.start" as const;

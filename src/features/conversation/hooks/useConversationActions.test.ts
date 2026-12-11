@@ -1061,11 +1061,11 @@ describe('replayEvent tool migration', () => {
       data: {
         events: [
           {
-            type: 'context.compact.complete',
+            type: 'compact.complete',
             chatId: 'chat-compacted',
             compactId: 'compact-1',
             timestamp: EPOCH_MS + 200,
-                postCompactEstimatedTokens: 5396
+                currentTokens: 5396
           },
           {
             type: 'usage.snapshot',
@@ -1662,7 +1662,7 @@ describe('replayEvent tool migration', () => {
     } });
     await actions.loadChat('started-chat');
     expect(readComposerAccessLevel(stateRef.current, target)).toBe('ask_for_approval');
-    expect(stateRef.current.runtimeAccessLevelByChatId?.[JSON.stringify([scope, 'started-chat'])]).toBe('auto_approve');
+    expect(stateRef.current.runtimeAccessLevelByRun?.[JSON.stringify([scope, 'started-chat', 'started-run'])]?.accessLevel).toBe('auto_approve');
     expect(readComposerAccessLevel(stateRef.current, { scope, chatId: '', agentKey: 'cutej' })).toBe('full_access');
   });
 
@@ -3184,5 +3184,43 @@ describe('replayEvent tool migration', () => {
         },
     ]
     });
+  });
+
+  it('focuses the Composer after a blank conversation on the desktop shell', () => {
+    const { actions } = renderChatActions();
+
+    actions?.activateBlankConversation({ focusComposerOnComplete: true });
+
+    expect(globalWithBrowserApis.window?.dispatchEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'agent:focus-composer' }),
+    );
+  });
+
+  it('suppresses automatic Composer focus on the mobile shell', () => {
+    globalWithBrowserApis.window!.location.pathname = '/mobile';
+    const { actions } = renderChatActions();
+
+    actions?.activateBlankConversation({ focusComposerOnComplete: true });
+
+    expect(globalWithBrowserApis.window?.dispatchEvent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'agent:focus-composer' }),
+    );
+  });
+
+  it('drops the deferred Composer focus from a mobile chat transition', () => {
+    globalWithBrowserApis.window!.location.pathname = '/mobile';
+    const { actions } = renderChatActions();
+
+    const transition = actions?.prepareChat('chat-route', { focusComposerOnComplete: true });
+
+    expect(transition?.focusComposerOnReady).toBe(false);
+  });
+
+  it('keeps the deferred Composer focus from a desktop chat transition', () => {
+    const { actions } = renderChatActions();
+
+    const transition = actions?.prepareChat('chat-route', { focusComposerOnComplete: true });
+
+    expect(transition?.focusComposerOnReady).toBe(true);
   });
 });

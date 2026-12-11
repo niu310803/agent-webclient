@@ -46,10 +46,16 @@ export function SelectionAnnotations({
   fragments,
   onAnnotationChange,
   onRemove,
+  onCommit,
 }: {
   fragments: readonly SelectedTextFragment[];
   onAnnotationChange: (id: string, annotation: string) => void;
   onRemove: (id: string) => void;
+  /**
+   * 批注确认写回后调用（内容未变化时也会调用）。编辑器会随确认关闭，
+   * 宿主可据此把焦点交还自己的输入框；需要等卸载完成的宿主自行延后一帧。
+   */
+  onCommit?: () => void;
 }) {
   const { t } = useI18n();
   const [markers, setMarkers] = useState<Marker[]>([]);
@@ -145,10 +151,12 @@ export function SelectionAnnotations({
   const marker = markers.find((item) => item.id === activeId);
   // Highlights stay hidden until the fragment's marker is opened, and follow the editor exactly.
   const openId = active && marker ? activeId : null;
-  // 草稿跟着"打开的是哪一条"走：换一条或关掉就重新取已存批注，同一条开着时保留正在输入的内容。
-  if (draftFor !== openId) {
-    setDraftFor(openId);
-    setDraft(openId ? active?.reference.annotation || "" : "");
+  // 草稿跟着"正在编辑哪一条"走：换一条或关掉就重新取已存批注，同一条开着时保留正在输入的内容。
+  // 不能跟 openId 走：引用滚出视口时矩形被滚动容器裁掉，openId 会短暂变成 null，
+  // 按它重置的话，未确认的输入会在滚回来时被已存批注（空）覆盖掉。
+  if (draftFor !== activeId) {
+    setDraftFor(activeId);
+    setDraft(activeId ? active?.reference.annotation || "" : "");
   }
   // 回车和确认按钮走这里：没改动就不必再写一遍，空草稿会按协议清掉原有批注。
   const commitDraft = () => {
@@ -157,6 +165,7 @@ export function SelectionAnnotations({
       onAnnotationChange(active.reference.id, draft);
     }
     setActiveId(null);
+    onCommit?.();
   };
   // Popover 内容可能晚于打开状态挂载；在输入框真正就绪时聚焦。
   // antd 每次渲染都会更新 imperative ref，每次打开只聚焦一次。

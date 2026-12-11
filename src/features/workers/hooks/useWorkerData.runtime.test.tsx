@@ -7,7 +7,7 @@ import type { AppAction } from "@/app/state/actions";
 import { getAgents, getChatOrder, invalidateChatNavigationCache, setAccessToken } from "@/shared/data";
 import { isAppMode } from "@/shared/utils/routing";
 import { useWorkerData } from "./useWorkerData";
-import { persistGeneralAgentKey, readStoredGeneralAgentKey } from "../lib/generalAgentPreference";
+import { persistGeneralAgentKey, readStoredGeneralAgentKey } from "@/shared/utils/generalAgentPreference";
 import { resolveCurrentWorkerSummary } from "../lib/currentWorker";
 
 const mockStateRef = { current: createInitialState() };
@@ -48,19 +48,18 @@ describe("worker data initialization and refresh", () => {
     requestPins.mockResolvedValue({ code: 0, msg: "", data: { pinnedChats: [
       { chatId: "pinned", agentKey: "zenmi", chatName: "Pinned", pinned: true },
     ] } });
-    requestAgents.mockImplementation(async options => ({ code: 0, msg: "", data: options?.hasWorkspace
-      ? [{ key: "project", name: "Project", workspaceDir: "/work/project", chats: [{ chatId: "project-chat", chatName: "Project chat" }] }]
-      : [{ key: "zenmi", name: "Zenmi", chats: [{ chatId: "general-chat", chatName: "General chat" }] }],
+    requestAgents.mockImplementation(async () => ({ code: 0, msg: "", data: [
+      { key: "project", name: "Project", workspaceDir: "/work/project", chats: [{ chatId: "project-chat", chatName: "Project chat" }] },
+      { key: "zenmi", name: "Zenmi", visibilityScopes: ["nav"], chats: [{ chatId: "general-chat", chatName: "General chat" }] }],
     }));
   });
   afterEach(async () => { await act(async () => root.unmount()); });
 
-  it("requests pins and both Agent catalogs on a fresh mount and populates the navigation", async () => {
+  it("requests pins and one Agent catalog on a fresh mount and populates the navigation", async () => {
     await act(async () => root.render(<Harness />));
     expect(requestPins).toHaveBeenCalledTimes(1);
     expect(requestAgents.mock.calls.map(([options]) => options)).toEqual([
-      { scope: "nav", includeChats: 5, chatsPinned: false, hasWorkspace: false },
-      { scope: undefined, includeChats: 5, chatsPinned: false, hasWorkspace: true },
+      { scope: "all", includeChats: 5, chatsPinned: false },
     ]);
     expect(mockStateRef.current.agents.map(agent => agent.key)).toEqual(["zenmi", "project"]);
     expect(mockStateRef.current.workerRows.map(row => row.key)).toEqual(["agent:zenmi", "agent:project"]);
@@ -103,7 +102,7 @@ describe("worker data initialization and refresh", () => {
     await act(async () => root.render(<Harness />));
     expect(setAccessToken).toHaveBeenLastCalledWith("ready-token");
     expect(requestPins).toHaveBeenCalledTimes(1);
-    expect(requestAgents).toHaveBeenCalledTimes(2);
+    expect(requestAgents).toHaveBeenCalledTimes(1);
   });
 
   function mockGeneralAgents() {
@@ -126,7 +125,8 @@ describe("worker data initialization and refresh", () => {
     persistGeneralAgentKey(saved);
     mockGeneralAgents();
     await act(async () => root.render(<Harness />));
-    expect(mockStateRef.current.workerSelectionKey).toBe("agent:bootstrap");
+    expect(mockStateRef.current.workerSelectionKey).toBe("");
+    expect(readStoredGeneralAgentKey()).toBe(saved);
   });
 
   it("preserves an explicitly selected Agent and an existing Chat owner", async () => {
@@ -149,13 +149,13 @@ describe("worker data initialization and refresh", () => {
       { key: "bootstrap", name: "初始化助手" }, { key: "zenmi", name: "小宅" },
     ] });
     await act(async () => root.render(<Harness />));
-    expect(mockStateRef.current.workerSelectionKey).toBe("agent:bootstrap");
+    expect(mockStateRef.current.workerSelectionKey).toBe("");
   });
 
   it("reloads the Agent catalog through the management refresh event", async () => {
     await act(async () => root.render(<Harness enabled={false} />));
     await act(async () => window.dispatchEvent(new CustomEvent("agent:refresh-agents")));
-    expect(requestAgents).toHaveBeenCalledTimes(2);
+    expect(requestAgents).toHaveBeenCalledTimes(1);
     expect(requestPins).not.toHaveBeenCalled();
     expect(mockStateRef.current.workerRows).toHaveLength(2);
     expect(mockStateRef.current.sidebarPendingRequestCount).toBe(0);
@@ -165,15 +165,15 @@ describe("worker data initialization and refresh", () => {
     let complete: (value: any) => void = () => undefined;
     requestAgents.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
     await act(async () => root.render(<Harness />));
-    expect(requestAgents).toHaveBeenCalledTimes(2);
+    expect(requestAgents).toHaveBeenCalledTimes(1);
     expect(mockStateRef.current.sidebarPendingRequestCount).toBe(1);
     mockStateRef.current.chats.push({ chatId: "live-chat", agentKey: "zenmi", chatName: "Live chat", hasActiveRun: true });
     await act(async () => window.dispatchEvent(new CustomEvent("agent:refresh-worker-data")));
     expect(invalidateChatNavigationCache).toHaveBeenCalledTimes(1);
-    expect(requestAgents).toHaveBeenCalledTimes(2);
-    await act(async () => complete({ code: 0, msg: "", data: [{ key: "zenmi", name: "Zenmi" }] }));
+    expect(requestAgents).toHaveBeenCalledTimes(1);
+    await act(async () => complete({ code: 0, msg: "", data: [{ key: "zenmi", name: "Zenmi", visibilityScopes: ["nav"] }] }));
     expect(requestPins).toHaveBeenCalledTimes(2);
-    expect(requestAgents).toHaveBeenCalledTimes(4);
+    expect(requestAgents).toHaveBeenCalledTimes(2);
     expect(mockStateRef.current.chats.find(chat => chat.chatId === "live-chat")?.hasActiveRun).toBe(true);
     expect(mockStateRef.current.chatPinnedOrder).toEqual(["pinned"]);
     expect(mockStateRef.current.sidebarPendingRequestCount).toBe(0);
@@ -183,7 +183,7 @@ describe("worker data initialization and refresh", () => {
     requestPins.mockRejectedValueOnce(new Error("pins offline"));
     requestAgents.mockRejectedValueOnce(new Error("agents offline"));
     await act(async () => root.render(<Harness />));
-    expect(requestAgents).toHaveBeenCalledTimes(2);
+    expect(requestAgents).toHaveBeenCalledTimes(1);
     expect(mockStateRef.current.sidebarPendingRequestCount).toBe(0);
     expect(mockDispatch.mock.calls).toEqual(expect.arrayContaining([
       [expect.objectContaining({ type: "APPEND_DEBUG", line: expect.stringContaining("pins offline") })],

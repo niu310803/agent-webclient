@@ -41,6 +41,22 @@
     min-height: 0;
 }
 
+/* 移动端 BottomSheet 内复用同一面板：占满底部面板宽度，并给下拉手柄和 Home 指示条留出高度。 */
+.composer-add-menu-sheet .composer-add-menu-panel {
+    width: 100%;
+    max-height: calc(var(--mobile-height, 100dvh) - 88px);
+}
+
+.composer-add-menu-sheet .composer-add-menu-nav,
+.composer-add-menu-sheet .composer-add-menu-detail {
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+}
+
+/* 二级面板允许纵向滚动，横向手势留给右滑返回一级。 */
+.composer-add-menu-sheet .composer-add-menu-view[role="dialog"] {
+    touch-action: pan-y;
+}
+
 /* 宽屏：导航与二级面板是两个独立浮层。导航高度只由条目决定，
    二级面板挂在导航项上、有自己的高度，切换面板不会带走一级菜单。 */
 .composer-add-menu-panel[data-layout="split"] > .composer-add-menu-nav {
@@ -506,6 +522,18 @@
     transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.3, 1);
 }
 
+.composer-connector-avatar-item[data-unavailable="true"]::after {
+    content: "";
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 6px;
+    height: 6px;
+    border: 1px solid var(--bg-elev-1);
+    border-radius: 50%;
+    background: var(--accent-danger);
+}
+
 .composer-connector-stack-btn:hover .composer-connector-avatar-item,
 .composer-connector-stack-btn:focus-visible .composer-connector-avatar-item,
 .composer-connector-stack-btn[data-expanded="true"] .composer-connector-avatar-item {
@@ -521,6 +549,12 @@
 
 .composer-connector-picker-popover :global(.ant-popover-inner-content) {
     padding: 0;
+}
+
+/* 移动端连接器 BottomSheet：占满宽度，并让列表在软键盘和安全区之上滚动。 */
+.composer-connector-picker-sheet .composer-connector-picker-sheet-content {
+    width: 100%;
+    padding: 4px 10px calc(10px + env(safe-area-inset-bottom, 0px));
 }
 
 

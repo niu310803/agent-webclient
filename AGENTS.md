@@ -9,7 +9,7 @@ BOT 是独立的 Native mode。Agent 管理支持创建与编辑 BOT；机器人
 
 BOT 聊天沿用普通对话布局，不增加主聊天／分身标识、返回主聊天按钮或分身历史入口。BOT 所有聊天隐藏规划和终端入口，主聊天另隐藏模型及编辑开关；其余 mode 仍使用后端 interactionConfig。重新开始会先显示严重影响提示：旧分身结果仍在旧聊天，不会转投新主聊天，排队工作可能取消；确认后归档旧主聊天，再以 /api/send 开新主聊天。主聊天运行或待确认时不允许重新开始。
 
-只有 BOT 聊天的主 lane 输入走 /api/send，由 Platform 为主聊天排队或交给分身；GENERAL、CODER、KBASE、TEAM、EXECUTOR 保持原 query/steer 体验：客户端按自己看到的 Run 状态，空闲时发 /api/query，运行中进入本地待发送区并经 /api/steer 提交，等待项期间不允许发送。Platform 内部同样经 mailbox 中转，但 query 遇到忙碌会话返回冲突，steer 只插入指定 Run 并沿用客户端 steerId。入口只按 Agent mode 判定（`features/composer/lib/messageEntry.ts`），不按后端模式另分规则。BTW/explain、等待项作答、空白继续、规划批准与语音协议本轮不改；Gateway 独立部署没有 /api/send，保留原 Query/steer 路径。BOT 的语音/WebApp 支持、进行中筛选与跨 Run 最终结果关联仍待讨论，不标记为已交付。
+Platform 与 Desktop 的 BOT 主 lane 输入走 `/api/send`，由 Platform 排队或交给分身。其他 mode 与 Gateway 继续使用 query/steer。空闲时客户端发 `/api/query`，运行中进入本地待发送区并经 `/api/steer` 提交，等待项期间禁用普通发送。query 遇到忙碌会话返回冲突，steer 插入指定 Run 并沿用客户端 steerId。入口判定见 `features/composer/lib/messageEntry.ts`。BTW/explain、等待项作答、空白继续、规划批准与语音协议本轮不改。BOT 的语音/WebApp 支持、进行中筛选与跨 Run 最终结果关联仍待讨论，不标记为已交付。
 
 ## 0. 回复与交付规范
 - 请用中文回复用户。
@@ -25,7 +25,7 @@ BOT 聊天沿用普通对话布局，不增加主聊天／分身标识、返回�
 
 工具时间线支持临时 `tool.output`：按 `toolId` 投影 stdout/stderr segment 和单调 `chunkIndex`，单调用最多保留 1 MiB 头尾；运行期使用只读 xterm 按实际缓冲内容完整增高展示并解释换行、回车、退格和 ANSI 控制，`tool.result` 是唯一终态并销毁、替换过程终端。过程输出只属于 live/attach 状态，不进入冷回放、transcript 或导出。
 
-Native `wait` 使用 `tool.wait/tool.wait.update` 投影同 Run 等待，时间线使用独立小卡片按绝对期限本地倒计时，不显示参数表或折叠控件。说明只取本次调用的 description（实时事件优先，其次调用参数），不回退工具定义说明；结束后按结果 `reason` 显示结束原因并移除倒计时、进度条和按钮。“立即继续”仅在根 Run 等待的卡片 hover、键盘聚焦或提交中显示，不经过输入框，直接向 `/api/steer` 发送空白 steer；Platform 把它当作正文为空的普通 steer，回显的 `request.steer` 没有内容，沿用既有规则不渲染用户消息，结果带 `continued: true` 时卡片显示“已立即继续”。等待中的输入框发送仍直接 steer（BOT 聊天走 `/api/send`），只进入待消费队列，不代替等待项作答；attach 的 `seq:0` 快照不修改续传 cursor，冷回放与导出不保留等待过程。
+Native `wait` 使用 `tool.wait` 的完整状态投影同 Run 等待，旧上游 `tool.wait.update` 在解码时归一，时间线使用独立小卡片按绝对期限本地倒计时，不显示参数表或折叠控件。说明只取本次调用的 description（实时事件优先，其次调用参数），不回退工具定义说明；结束后按结果 `reason` 显示结束原因并移除倒计时、进度条和按钮。“立即继续”仅在根 Run 等待的卡片 hover、键盘聚焦或提交中显示，不经过输入框，直接向 `/api/steer` 发送空白 steer；Platform 把它当作正文为空的普通 steer，回显的 `request.steer` 没有内容，沿用既有规则不渲染用户消息，结果带 `continued: true` 时卡片显示“已立即继续”。等待中的输入框发送仍直接 steer（BOT 聊天走 `/api/send`），只进入待消费队列，不代替等待项作答；attach 的 `seq:0` 快照不修改续传 cursor，冷回放与导出不保留等待过程。
 
 ## 2. 技术栈
 - 框架：React 18
@@ -109,7 +109,7 @@ Native `wait` 使用 `tool.wait/tool.wait.update` 投影同 Run 等待，时间�
 - `GET /api/project/tree`
 - `GET /api/project/changes`
 - `GET /api/project/diff`
-- `POST /api/send`：直连 Platform/Desktop 时 BOT 聊天的主 lane 文本发送，返回 mailId/chatId/delivery/runId，支持活动会话插入或排队、按 requestId 幂等；收件箱三箱按 box 过滤，角标为待收取总数。
+- `POST /api/send`：直连 Platform/Desktop 时 BOT 聊天的主 lane 文本发送，返回 mailId/chatId/delivery/runId，支持活动会话插入或排队、按 requestId 幂等；收件箱三箱按 box 过滤。
 - `POST /api/query`：保留的对话流及专用入口；`agentKey` 是唯一 Agent 路由字段（包含 TEAM），缺省时由后端按现有上下文推导
 - `GET /api/attach`：Run 事件续接；必须传 `runId` 和 `agentKey`，后端按 run metadata 校验 agentKey
 - `POST /api/submit`：Run 前端工具 / awaiting 提交；必须传 `runId` 和 `agentKey`，后端按 run metadata 校验 agentKey
@@ -126,7 +126,7 @@ Native `wait` 使用 `tool.wait/tool.wait.update` 投影同 Run 等待，时间�
 - 本地开发代理依赖 `webpack.config.js` 中的 `devServer.proxy`，普通 API 与主 `/ws` 代理目标由 `BASE_URL` 控制，语音 HTTP 与精确 `/api/voice/ws` 同样使用 `BASE_URL`；入口须部署 `VOICE_ENABLED=true` 和 capabilities.enabled。
 - Desktop Program Bundle 只交付 `frontend/dist` 和 manifest；静态资源、SPA fallback、`/api/*`、`/api/voice/*` 与 `/ws` 代理由 Desktop main process 托管。
 - Desktop main process 负责 Program Bundle 的静态托管和代理；WebClient 仓库不维护第二套生产发布链。
-- 实时语音依赖浏览器 AudioContext、getUserMedia 与 Platform v1 PCM；文字输入的浏览器 SpeechRecognition 仍是独立听写消费者。浏览器兼容性需单独验证。
+- 语音通话和输入法语音均使用浏览器 AudioContext、getUserMedia。输入法语音由 DICTATION_ENABLED 和同源 Platform 代理的 dictation capabilities 驱动，只写 Composer 草稿。语音通话由 VOICE_ENABLED 和 Platform capabilities 驱动。
 - `src/app/index.tsx` 只引入 `src/shared/styles/globals.css` 作为真正的全局样式入口；领域组件自行引入 `*.module.css`，Ant Design portal 通过局部 `:global(...)` 兼容，不得把领域选择器放回 shared globals。
 
 ## 8. 开发流程
@@ -155,7 +155,6 @@ Git 提交与推送规范：
 ## 专题文档索引
 ### 01 应用基础
 - [01-应用基础-应用入口路由与布局壳层](docs/01-应用基础-应用入口路由与布局壳层.md)
-- [02-应用基础-全局状态与Reducer](docs/02-应用基础-全局状态与Reducer.md)
 - [03-应用基础-运行时配置与功能开关](docs/03-应用基础-运行时配置与功能开关.md)
 
 ### 10 协议数据
@@ -173,19 +172,14 @@ Git 提交与推送规范：
 
 ### 30 运行时间线
 - [30-运行时间线-时间线事件处理与渲染](docs/30-运行时间线-时间线事件处理与渲染.md)
-- [31-运行时间线-Reasoning与Planning节点](docs/31-运行时间线-Reasoning与Planning节点.md)
 - [32-运行时间线-计划事件与任务视图](docs/32-运行时间线-计划事件与任务视图.md)
 - [33-运行时间线-Artifact发布与资源预览](docs/33-运行时间线-Artifact发布与资源预览.md)
 - [34-运行时间线-统一DocumentSurface](docs/34-运行时间线-统一DocumentSurface.md)
 
 ### 40 交互容器
-- [40-交互容器-Viewport视图容器](docs/40-交互容器-Viewport视图容器.md)
 - [41-交互容器-FrontendTool容器协议](docs/41-交互容器-FrontendTool容器协议.md)
 - [42-交互容器-HITL-Awaiting协议与状态机](docs/42-交互容器-HITL-Awaiting协议与状态机.md)
-- [43-交互容器-HITL-Question问题交互](docs/43-交互容器-HITL-Question问题交互.md)
-- [44-交互容器-HITL-Approval审批交互](docs/44-交互容器-HITL-Approval审批交互.md)
 - [45-交互容器-HITL-Form表单HTML交互](docs/45-交互容器-HITL-Form表单HTML交互.md)
-- [46-交互容器-HITL-Plan计划决策](docs/46-交互容器-HITL-Plan计划决策.md)
 - [46-交互容器-VIEW连接器](docs/46-交互容器-VIEW连接器.md)
 
 ### 50 Worker管理
@@ -198,15 +192,16 @@ Git 提交与推送规范：
 - [60-页面能力-Memory页面](docs/60-页面能力-Memory页面.md)
 - [61-页面能力-Archive归档页面](docs/61-页面能力-Archive归档页面.md)
 - [62-页面能力-Automation页面](docs/62-页面能力-Automation页面.md)
+- [62-页面能力-知识库中心](docs/62-页面能力-知识库中心.md)
 - [63-页面能力-Project文件浏览器](docs/63-页面能力-Project文件浏览器.md)
-- [64-页面能力-Execute执行测试](docs/64-页面能力-Execute执行测试.md)
 
 ### 70+ 周边能力与交付
 - [70-语音能力-语音输入ASR与TTS](docs/70-语音能力-语音输入ASR与TTS.md)
 - [80-界面基础-样式主题基础UI与国际化](docs/80-界面基础-样式主题基础UI与国际化.md)
 - [81-宿主集成-Desktop宿主桥接](docs/81-宿主集成-Desktop宿主桥接.md)
 - [82-界面基础-皮肤与背景协作](docs/82-界面基础-皮肤与背景协作.md)
-- [90-交付运维-开发代理与Desktop托管](docs/90-交付运维-开发代理与生产反向代理.md)
+- [83-宿主集成-Web嵌入](docs/83-宿主集成-Web嵌入.md)
+- [90-交付运维-开发代理与Desktop托管](docs/90-交付运维-开发代理与Desktop托管.md)
 - [91-交付运维-版本化打包与部署](docs/91-交付运维-版本化打包与部署.md)
 - [92-质量验证-手工测试用例](docs/92-质量验证-手工测试用例.md)
 
@@ -218,11 +213,11 @@ VIEW 使用 `/api/view` 与 `view: {source,key,connectorId?,version?,hash?,rende
 
 `/api/agent` 的 tools、skills、connectors 统一为 ID 数组；tools/skills 是已发布运行时关联，connectors 是已保存的非预置挂载。展示元数据分别取工具、技能和连接器目录。`toolBindings` 仅由 `/api/admin/agent` 及管理端创建、修改、改名响应返回，描述预置、自身、连接器和运行时工具的来源、removable、excluded 与 active。管理界面锁定不可删除项并展示排除状态；表单仅从 definition.toolConfig.tools 初始化自身工具，保留 excludeTools，避免把有效工具列表写回源码。预置和排除由 Platform / agent.yml 源码配置管理。
 
-连接器使用与管理接口分别定义 DTO。Composer 复用共享 Agent 的 connectors，不单独读取 `/api/agents/connectors`；单项写入仍用该路径。目录 `/api/connectors?agentKey=...` 提供 id/name、可选 description/iconUrl/mutuallyExclusiveWith、本地 readiness 与 MCP 同步快照，并返回 Agent 的 reloadPending；读取不执行 CLI 或主动探测上游，不调用管理接口。`/agents` 的能力区按连接器、工具、技能排列，管理接口展示预置、声明和实际生效连接器，点击展开所属工具；原生归属取 nativeTools、MCP 按当前 Agent 过滤，连接器工具不重复列入自身工具，预置挂载只读；连接器管理“发起对话”读取 `/api/admin/agent` 的 `connectorBindings` 完整生效状态。两套挂载 PUT 都由 Platform 拒绝预置修改（403 preset_connector_readonly）。
+连接器使用与管理接口分别定义 DTO。Composer 开关只读取当前 Agent 的已保存 connectors，不单独读取 `/api/agents/connectors`，单项写入仍用该路径。目录 `/api/connectors?agentKey=...` 提供 id/name、可选 description/iconUrl/mutuallyExclusiveWith、`availability` 状态及原因、实际挂载 `active` 和 MCP 同步快照，并返回 Agent 的 reloadPending。账号断开会在连接器名称下提示重新连接，保留挂载开关和解除操作。目录读取不执行 CLI 或主动探测上游，不调用管理接口。`/agents` 的能力区按连接器、工具、技能排列，管理接口展示预置、声明和实际生效连接器，点击展开所属工具。原生归属取 nativeTools、MCP 按当前 Agent 过滤，连接器工具不重复列入自身工具，预置挂载只读。连接器管理“发起对话”读取 `/api/admin/agent` 的 `connectorBindings` 完整生效状态。两套挂载 PUT 都由 Platform 拒绝预置修改（403 preset_connector_readonly）。
 
 Composer 的连接器目录、Agent 关联读取与开关写入统一经 routedClient：Platform 复用主 WS（Desktop 走 Frame Port/Broker），Gateway 当前保持 HTTP。Agent 沿用详情缓存与请求合并，目录不缓存，保存使 Agent 缓存与在途检查失效；WS 失败不回退 HTTP、不自动重放写入；管理和认证接口仍保持 HTTP。
 
-平台控制审阅使用 Platform 内置 HTML 的 `mode: form` view，业务数据仅在 `forms[].form`；通用 Approval 不含 review 扩展。HTML Form 宿主限制整体高度、仅响应主动 collect、超时不自动提交。见 [Form 表单](docs/45-交互容器-HITL-Form表单HTML交互.md)。
+平台控制审阅使用 Platform 内置 HTML 的 `mode: form` view，业务数据位于 wire `form.data`；通用 Approval 不含 review 扩展。HTML Form 宿主限制整体高度、仅响应主动 collect、超时不自动提交。见 [Form 表单](docs/45-交互容器-HITL-Form表单HTML交互.md)。
 
 工具展示使用 Platform 解析的 label/toolLabel，源码名称仅由 i18n.label 定义。Desktop 在连接建立时同步全局语言，设置切换时通过 /api/locale 更新已连接通道；普通请求与 query/attach 不携带 locale，不维护请求或 Run 级语言。见 [界面国际化](docs/80-界面基础-样式主题基础UI与国际化.md)。
 
@@ -248,10 +243,12 @@ Agent 管理表单支持 `interactionConfig.showPlanningMode/showEditingMode/sho
 
 过程展示配置接受 simple/detailed/summary（不兼容旧 none/full）；本阶段已接入 summary 配置选项、协议类型和 display 元数据，summary 暂复用 Platform 的 simple 白名单（不生成 simple 启动占位），自动思考/工具状态概要及按档位装配 announce/提示词尚未实现；simple 保留后端一次启动提示、模型公示、必要状态及清除，隐藏每轮自动思考、工具等一句话进度；detailed 展示真实过程，不生成占位。Agent 编辑页提供继承模式配置、简洁、详细、概要，各档带内容说明，概要注明当前接入范围。默认值由 Platform 解析的 interactionConfig.defaultDetail 决定（agent.yml 覆盖 agent-settings.yml mode 配置，兜底 simple）；send/query/attach 不得发送 detail（Platform 拒绝），只有 `/detail` 重读空闲历史的 /api/chat 可带 detail，不读取旧全局 detail 偏好。历史 /api/chat.display 与下发 run.start.display 区分 defaultDetail/effectiveDetail；时间线显示后端下发的全部节点，不按档位隐藏思考或工具节点（simple 下工具节点只有 wait 与 simpleVisible 工具如 image_generate），simple 仅隐藏重试提示节点，且会话舞台在 simple 下去掉节点之间的时间线竖线并取消图标列：`TimelineRow` 读交互上下文的 `detailLevel`，把节点图标行内放进各块自己的头部（折叠块走 `icon` 插槽渲染在 label 里，系统提示与卡片类行用行内图标行，steer 指令行的图标与气泡同一行、附件与图标同左边缘），所有行收成单列，正文与折叠展开的明细因此共用同一条左边缘，不需要负边距补偿；正文（`[data-kind="content"]` 与 assistant 消息）不显示节点图标。detailed 仍是图标列 + 竖线（`ConversationStage` 标记 `data-detail-level`，纯样式收敛，不过滤节点）；Agent 管理表单只保存显式覆盖，删除 defaultDetail 恢复继承。详见界面基础专题。
 
-Mailbox 位于 `features/mailbox`，侧栏 Settings 菜单打开按收件 Agent、类型与状态过滤的收件箱，使用 `/api/mails` 与 `/api/mails/action`。仅 suspended 的 letter/reply 提供人工重投或丢弃，确认界面显示消费证据与冻结权限。`mail.updated` 刷新收件箱。实时、attach 与历史 request.query/request.steer 只按 Platform 写入的 `origin.type` 区分来源，不依赖 Chat 是否 Primary：无 origin 或 user 为用户输入，完整显示（长文折叠）；所有 Agent 的 letter（含同一 Agent 的不同 Chat、跨 Agent 和 BOT 主聊天向分身派活）均显示“收到{发信人名称}的来信”，正文与附件默认折叠，点击展开；同一 Agent 的 reply/notify 是分身内部回信，时间线不显示提示行、不保留正文与附件，不生成空白消息或问题锚点；其他 Agent 的 reply/notify 显示可展开的回信或即时消息。发信方可点击跳转（BOT 到主聊天，其余到发信 Chat）。ask 保留交互请示。自动化触发的 query 或 steer 按任务名显示折叠来信。Agent 投递不覆盖导航摘要、不进入问题锚点与文本搜索，Run Query 导出不含其正文；收件箱保留全部邮件；普通 wait 支持 reason=mail。
+Mailbox 位于 `features/mailbox`，`/mailbox` 直达页面按收件 Agent、类型与状态过滤收件箱，使用 `/api/mails` 与 `/api/mails/action`；侧栏 Settings 菜单与 Quick Actions 均不再提供入口。仅 suspended 的 letter/reply 提供人工重投或丢弃，确认界面显示消费证据与冻结权限。`mail.updated` 刷新收件箱。实时、attach 与历史 request.query/request.steer 只按 Platform 写入的 `origin.type` 区分来源，不依赖 Chat 是否 Primary：无 origin 或 user 为用户输入，完整显示（长文折叠）；所有 Agent 的 letter（含同一 Agent 的不同 Chat、跨 Agent 和 BOT 主聊天向分身派活）均显示“收到{发信人名称}的来信”，正文与附件默认折叠，点击展开；同一 Agent 的 reply/notify 是分身内部回信，时间线不显示提示行、不保留正文与附件，不生成空白消息或问题锚点；其他 Agent 的 reply/notify 显示可展开的回信或即时消息。发信方可点击跳转（BOT 到主聊天，其余到发信 Chat）。ask 保留交互请示。自动化触发的 query 或 steer 按任务名显示折叠来信。Agent 投递不覆盖导航摘要、不进入问题锚点与文本搜索，Run Query 导出不含其正文；收件箱保留全部邮件；普通 wait 支持 reason=mail。
 
 
 Agent 默认权限由 `accessConfig.default` 持久化，使用目录返回 `defaultAccessLevel`。Composer 未显式选择时发送 default（后台默认选择器），界面只显示三个具体权限，不显示跟随默认；明确请求审批发送 ask_for_approval；运行档位回传只进入 runtimeAccessLevelByChatId，不写显式偏好。v3 偏好读取 v2 时将旧显式 default 映射为 ask_for_approval，不恢复旧 v1，切档不保存 Agent 配置。编辑器清除默认与重置 interactionConfig 独立。
 
 
-主要对话导航仅作用于显式 mode=GENERAL，不显示“主要对话”标题；其他模式保持普通导航、置顶、预览和新建会话，文字／语音创建也不得为非 GENERAL 发送 primary:true。收件箱入口只放 Settings 菜单，不占用 Quick Actions。
+主要对话导航仅作用于显式 mode=GENERAL，不显示“主要对话”标题；其他模式保持普通导航、置顶、预览和新建会话，文字／语音创建也不得为非 GENERAL 发送 primary:true。侧栏 Settings 菜单与 Quick Actions 均不再提供收件箱入口，收件箱只保留 `/mailbox` 直达路由。
+
+分享模板：`release:conversation-export` 仅在本仓构建、校验并输出 `dist/conversation-export.zip`；完整内容 hash 为唯一版本，build.commit/dirty 仅记来源。Hub 管理员上传后手动启用。sync/check-sync 仅维护内置初始包，不属于默认发布或普通校验。

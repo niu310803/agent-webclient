@@ -11,15 +11,26 @@
   color: var(--text-main);
 }
 .conversation { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; }
-.conversation > :global(.top-nav) { flex: none; height: auto; min-height: 52px; padding: env(safe-area-inset-top, 0px) 8px 0; background: var(--shell-page-bg); border-bottom: 1px solid var(--line-soft); }
+/* 顶栏兼作锚点：搜索浮层铺满并盖在它上面。
+   横向留白取 10px：按钮 40px、图标 20px，图标在按钮内各内缩 10px，于是
+   “图标之间”（10 + 0 + 10）与“图标到屏幕边缘”（10 + 10）都等于 20px。 */
+.conversation > :global(.top-nav) { position: relative; flex: none; height: auto; min-height: 52px; padding: env(safe-area-inset-top, 0px) 10px 0; background: var(--shell-page-bg); }
 .conversation :global(.top-nav-inner) { min-height: 52px; gap: 4px; }
-.conversation :global(.nav-left) { flex: none; width: 92px; height: 44px; }
-.conversation :global(.nav-center) { flex: 1; min-width: 0; justify-content: center; padding: 0; }
-.conversation :global(.current-worker-card) { min-width: 0; gap: 3px; justify-content: center; padding: 0; }
-.conversation :global(.current-worker-name) { max-width: 36vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
-.conversation :global(.status-pill) { padding-left: 14px; padding-right: 3px; font-size: 12px; }
+/* 左侧槽位只放一枚 40px 按钮：空间充足时仍与右侧槽位等宽（80px），标题保持居中；
+   空间不足时槽位先让出多出的留白（高 shrink，先收缩到 40px 下限），之后名称才截断。 */
+.conversation :global(.nav-left) { display: flex; flex: 0 1000 auto; align-items: center; width: 80px; min-width: 40px; height: 44px; }
+.conversation :global(.nav-center) { flex: 1 1 auto; min-width: 0; justify-content: center; padding: 0; }
+.conversation :global(.current-worker-card) { min-width: 0; max-width: 100%; gap: 3px; justify-content: center; padding: 0; }
+/* 名称不设固定宽度上限：空间够时完整展示并保持整条居中，放不下时才由 flex 收缩并省略。 */
+.conversation :global(.current-worker-name) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+/* 手机顶栏的状态只用圆点表达，点的大小与配色沿用桌面 status-pill 的语义。 */
+.conversation :global(.mobile-status-dot) { flex: none; width: 8px; height: 8px; margin: 0 2px; border-radius: 999px; background: color-mix(in srgb, var(--ink-muted) 90%, white); }
+.conversation :global(.mobile-status-dot.is-running) { background: var(--accent-electric); animation: status-pulse 1s ease-in-out infinite; }
+.conversation :global(.mobile-status-dot.is-error) { background: var(--accent-danger); }
 .conversation :global(.usage-trigger.ui-btn.ui-btn-sm) { height: 44px; min-height: 44px; font-size: 14px; }
-.conversation :global(.status-pill)::before { left: 4px; width: 6px; height: 6px; }
+/* 用量入口在标题卡片内、状态点右侧：限制自身宽度并压缩标签，不把标题顶出槽位。 */
+.conversation :global(.current-worker-card) :global(.usage-trigger.ui-btn.ui-btn-sm) { max-width: 84px; padding: 0 4px; font-size: 13px; }
+.conversation :global(.current-worker-card) :global(.usage-trigger) :global(.ui-btn-label) { min-width: 0; overflow: hidden; white-space: nowrap; }
 .conversation :global(.conversation-stage) { flex: 1; min-width: 0; min-height: 0; }
 .conversation :global(.messages-scroll) { padding: 12px 10px; }
 .conversation[data-new-chat]::before, .conversation[data-new-chat]::after { content: ""; flex: 1 1 0; min-height: 8px; }
@@ -65,7 +76,8 @@
 .root[data-keyboard-open] .conversation :global(.bottom-dock) { padding-bottom: 4px; }
 .conversation :global(.bottom-dock-inner) { max-width: none; }
 .conversation :global(.bottom-dock-stack), .conversation :global(.composer-area), .conversation :global(.composer-layout) { height: auto; }
-.conversation :global(.composer-stack), .conversation :global(.composer-layout) { gap: 6px; }
+/* gap 同时以变量暴露：上下文半框会用它抵消自身与输入框之间的空隙，让半框底边贴在输入框上边缘。 */
+.conversation :global(.composer-stack), .conversation :global(.composer-layout) { --composer-stack-gap: 6px; gap: var(--composer-stack-gap); }
 .conversation :global(.composer-pill) { margin-bottom: 0; border-radius: 12px; }
 .conversation :global(.composer-actions) { flex-wrap: wrap; gap: 4px; }
 .conversation :global(.composer-wonders-grid) { grid-template-columns: minmax(0, 1fr); gap: 6px; }
@@ -75,15 +87,17 @@
 .conversation :global(.floating-plan):global(.is-expanded) :global(.plan-list) { max-height: min(200px, 25dvh); }
 .conversation :global(.frontend-tool-frame) { max-height: 45dvh; }
 .root :global(.ui-btn):global(.is-icon-only), .drawer :global(.ui-btn):global(.is-icon-only) { min-width: 40px; min-height: 40px; }
-.conversation :global(.mobile-header-action.ui-btn) { display: inline-flex; flex: 0 0 44px; align-items: center; justify-content: center; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 8px; }
+.conversation :global(.mobile-header-action.ui-btn) { display: inline-flex; flex: 0 0 40px; align-items: center; justify-content: center; width: 40px; min-width: 40px; height: 40px; min-height: 40px; padding: 0; border-radius: 8px; }
 .conversation :global(.mobile-header-action) :global(.ui-btn-label) { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; line-height: 1; }
 .conversation :global(.mobile-header-action) :global(.material-icon), .conversation :global(.mobile-header-action) :global(.material-icon-svg) { width: 20px; height: 20px; font-size: 20px; vertical-align: 0; }
 .root textarea { font-size: 16px; }
 .drawer :global(.ant-drawer-content) { background: var(--bg-base); }
-.drawer :global(.ant-drawer-header) { padding: max(8px, env(safe-area-inset-top, 0px)) 12px 8px; min-height: 48px; }
+.drawer :global(.ant-drawer-header) { padding: max(8px, env(safe-area-inset-top, 0px)) 12px 8px 0; min-height: 48px; }
 .drawer :global(.ant-drawer-close) { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 44px; width: 44px; height: 44px; margin: 0; padding: 0; font-size: 20px; }
 .drawer :global(.ant-drawer-close) svg { width: 20px; height: 20px; }
-.drawer :global(.ant-drawer-header-title) { gap: 8px; }
+/* 关闭按钮保留 44px 触达区；左内边距归零后，图标左右各 12px，视觉间距一致。 */
+.drawer :global(.ant-drawer-header-title) { gap: 0; }
+.drawer :global(.ant-drawer-header-title) :global(.ant-drawer-close) { margin: 0; }
 .drawer :global(.ant-drawer-body) { min-height: 0; overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom, 0px) !important; }
 .navigation :global(.left-sidebar) { width: 100%; min-width: 0; height: 100%; transform: none; padding-top: env(safe-area-inset-top, 0px); font-size: 16px; }
 .navigation :global(.worker-navigation-header) { height: 56px; min-height: 56px; padding: 0 8px; gap: 4px; }
@@ -96,7 +110,8 @@
 .navigation :global(.left-sidebar) :global(.ui-list-item) { min-height: 44px; }
 .page { z-index: 1005; }
 .panel { z-index: 1010; }
-.panel :global(.right-sidebar) { width: 100%; min-width: 0; height: 100%; transform: none; border: 0; box-shadow: none; }
+/* 右侧栏不再画标题栏，顶部安全区改由内容自己让出，避免标签栏压到状态栏下。 */
+.panel :global(.right-sidebar) { width: 100%; min-width: 0; height: 100%; box-sizing: border-box; transform: none; border: 0; box-shadow: none; padding-top: env(safe-area-inset-top, 0px); }
 .panel :global(.right-sidebar) { font-size: 15px; }
 .panel :global(.x-markdown) { --font-size: 16px; font-size: 16px; line-height: 1.65; }
 .panel :global(.content-viewer-text) { font-size: 15px; }
@@ -109,11 +124,11 @@
 .page :global(.ant-drawer-body) > :is(main, section, div) { height: 100%; min-height: 0; max-width: 100%; }
 .page :global(.agents-page), .page :global(.archives-page), .page :global(.skills-page),
 .page :global(.registries-page), .page :global(.connectors-page), .page :global(.automations-console-page) { height: 100%; min-height: 0; }
-.root :global(.agent-console-body), .root :global(.skill-console-body), .root :global(.archive-console),
+/* /agents 与 /skills 自带移动端布局：列表收进抽屉，详情独占整屏，这里不再强制上下分栏。 */
+.root :global(.archive-console),
 .root :global(.automation-console-body) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(130px, 28%) minmax(0, 1fr); overflow: hidden; }
-.root :global(.agent-console-list-pane), .root :global(.skill-console-list), .root :global(.archive-console-list-pane),
+.root :global(.archive-console-list-pane),
 .root :global(.registry-console-list-pane), .root :global(.automation-console-list) { max-height: none; min-width: 0; overflow: hidden; }
-.root :global(.agent-console-resize-handle), .root :global(.skill-console-resize-handle),
 .root :global(.archive-console-resize-handle), .root :global(.registry-console-resize-handle) { display: none; }
 .root :global(.settings-grid), .root :global(.settings-preferences-grid), .root :global(.settings-numeric-grid),
 .root :global(.automation-form-grid), .root :global(.automation-basic-form-grid) { grid-template-columns: minmax(0, 1fr); }
@@ -124,10 +139,75 @@
 .root :global(.command-modal-card):global(.is-automation-console) { height: 100%; max-height: none; min-height: 0; }
 .root :global(.mobile-terminal) { position: absolute; inset: 0; height: 100%; z-index: 45; background: var(--bg-base); padding-top: env(safe-area-inset-top, 0px); }
 
-/* These popups are portaled. Their named roots scope the mobile treatment. */
-:global(.mobile-topbar-tools) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: min(320px, calc(100vw - 32px)); }
-:global(.mobile-topbar-tools) :global(.nav-group) { flex-wrap: wrap; gap: 6px; }
-:global(.mobile-topbar-tools) :global(.ui-btn):global(.is-icon-only) { min-width: 44px; min-height: 44px; }
+/* 顶栏左右两个槽位同宽（左侧是导航槽），标题才会落在整条栏的几何中心；
+   右侧槽宽正好是两个 40px 按钮，按钮挨着排，图标之间与到边缘的留白同为 20px。 */
+.conversation :global(.mobile-topbar-actions) { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 0; width: 80px; }
+
+/* 搜索浮层铺满顶栏并盖在它上面：底边止于顶栏下沿，`.conversation-stage` 不被遮挡。 */
+:global(.mobile-topbar-search) {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  padding: env(safe-area-inset-top, 0px) 8px 0;
+  animation: mobile-search-fade 140ms ease-out;
+}
+/* 顶栏底色本身是透明的，浮层期间让整条内容让位，避免标题和按钮从搜索条后面透出来。 */
+.conversation > :global(.top-nav)[data-mobile-search-open="true"] > :global(.top-nav-inner) { visibility: hidden; }
+/* 搜索条自己作为整行的输入底板，铺满顶栏宽度。 */
+:global(.mobile-topbar-search) > div {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 40px;
+  gap: 2px;
+  border: 1px solid color-mix(in srgb, var(--line-soft) 88%, transparent);
+  border-radius: 12px;
+}
+/* 带前缀图标时 antd 会再包一层 affix wrapper，它才是整行的 flex 子项：
+   由它吃掉剩余宽度，命中计数和按钮才会被推到最右；自身边框与底色去掉，
+   和外面这条搜索框合成一个输入条。antd 只给它 inline-flex、没有对齐方式，
+   这里显式居中，否则固定高度的 input 会贴在顶部。 */
+:global(.mobile-topbar-search) :global(.ant-input-affix-wrapper) {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  height: 40px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+:global(.mobile-topbar-search) :global(.ant-input-affix-wrapper) :global(.ant-input-prefix) {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+:global(.mobile-topbar-search) :global(.ant-input) {
+  align-self: center;
+  width: auto;
+  min-width: 0;
+  flex: 1 1 auto;
+  height: 32px;
+  padding: 0;
+  /* 带前缀时 antd 只把 borderless 交给 affix wrapper，内层 input 仍会画出自己的
+     边框和底色；在浮层里统一抹平，整条只留外面一层底板。 */
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  /* iOS 在输入框字号小于 16px 时会放大整个页面。 */
+  font-size: 16px;
+}
+@keyframes mobile-search-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :global(.mobile-topbar-search) { animation: none; }
+}
 @media (max-height: 500px) {
   .conversation :global(.bottom-dock) { max-height: 75%; }
   .conversation :global(.composer-wonders) { display: none; }

@@ -37,12 +37,19 @@ const MENU_ITEM_CLASS =
   "query-settings-menu-item tw:inline-flex tw:items-center tw:justify-between tw:gap-1.5 tw:text-[13px] tw:[&_.material-icon]:text-sm";
 const MODEL_MENU_ITEM_CLASS = presentationClasses("query-model-menu-item");
 const MODEL_GROUP_TITLE_CLASS = presentationClasses("query-model-menu-group-title");
+const MODEL_LIST_GROUP_CLASS = presentationClasses("query-model-list-group");
+const MODEL_SETTINGS_GROUP_CLASS = presentationClasses("query-model-settings-group");
 const MODEL_REFRESH_BUTTON_CLASS =
   presentationClasses("query-model-menu-refresh ui-icon-hover-20");
 const MODEL_REFRESH_ICON_CLASS = presentationClasses("query-model-menu-refresh-icon");
 
 function itemLabel(content: React.ReactNode): React.ReactElement {
   return React.createElement("span", { className: MENU_ITEM_CLASS }, content);
+}
+
+/** 档位选项排在同一行的分段选择里，选中态由样式高亮表达，不再占用勾选图标。 */
+function chipClass(selected: boolean): string {
+  return presentationClasses(selected ? "query-model-chip is-selected" : "query-model-chip");
 }
 
 function modelGroupLabel(
@@ -88,7 +95,6 @@ export function buildModelMenuItems({
   reasoningEfforts,
   serviceTiers = filterServiceTierOptions([]),
   modelOverride,
-  selectedModelLabel,
   selectedModelKey,
   selectedReasoningEffort,
   selectedServiceTier,
@@ -101,7 +107,6 @@ export function buildModelMenuItems({
   reasoningEfforts: ReasoningEffortOption[];
   serviceTiers?: ServiceTierOption[];
   modelOverride: QueryModelOverride;
-  selectedModelLabel?: string;
   selectedModelKey?: string;
   selectedReasoningEffort?: QueryReasoningEffort;
   selectedServiceTier?: QueryServiceTier;
@@ -125,6 +130,11 @@ export function buildModelMenuItems({
   })();
 
   const activeModelKey = selectedModelKey || modelOverride.key;
+  const selectedModel = models.find((model) => toModelOptionText(model.key) === toModelOptionText(activeModelKey));
+  const availableServiceTiers = serviceTiers.filter((option) =>
+    supportedModelServiceTiers(selectedModel).has(normalizeModelServiceTier(option.key) || "STANDARD"),
+  );
+
   const modelMenuChildren = [
     ...(modelStatusItem ? [modelStatusItem] : []),
     ...models.map((model) => {
@@ -152,53 +162,59 @@ export function buildModelMenuItems({
       };
     }),
   ];
-  const selectedModel = models.find((model) => toModelOptionText(model.key) === toModelOptionText(activeModelKey));
-  const availableServiceTiers = serviceTiers.filter((option) =>
-    supportedModelServiceTiers(selectedModel).has(normalizeModelServiceTier(option.key) || "STANDARD"),
-  );
 
+  const currentReasoningKey = toModelOptionText(
+    selectedReasoningEffort || modelOverride.reasoningEffort,
+  );
+  const currentServiceTierKey =
+    normalizeModelServiceTier(selectedServiceTier || modelOverride.serviceTier) || "STANDARD";
+
+  const reasoningItems = reasoningEfforts.length > 0
+    ? reasoningEfforts.map((option) => ({
+        key: `reasoning:${option.key}`,
+        className: chipClass(toModelOptionText(option.key) === currentReasoningKey),
+        label: translatedModelOptionLabel("composer.query.reasoning", option, t),
+      }))
+    : [
+        {
+          key: "reasoning:empty",
+          disabled: true,
+          className: chipClass(false),
+          label: t("composer.query.reasoning.empty"),
+        },
+      ];
+  const serviceTierItems = availableServiceTiers.map((option) => ({
+    key: `serviceTier:${option.key}`,
+    className: chipClass(
+      (normalizeModelServiceTier(option.key) || "STANDARD") === currentServiceTierKey,
+    ),
+    label: translatedModelOptionLabel("composer.query.serviceTier", option, t),
+  }));
+
+  // 智能与速度各占一行排在模型表头上面：label 在左、分段选项靠右，
+  // 它们位于列表的滚动区外，所以列表滚动时档位行保持不动。整份菜单仍然只有一级。
   return [
     {
       key: "reasoning",
-      type: "group",
+      type: "group" as const,
+      className: MODEL_SETTINGS_GROUP_CLASS,
       label: t("composer.query.reasoning.group"),
-      children: reasoningEfforts.map((option) => ({
-        key: `reasoning:${option.key}`,
-        label: itemLabel(translatedModelOptionLabel("composer.query.reasoning", option, t)),
-        extra:
-          (selectedReasoningEffort || modelOverride.reasoningEffort) === option.key
-            ? React.createElement(MaterialIcon, { name: "check" })
-            : null,
-      })),
+      children: reasoningItems,
     },
     {
       key: "service-tier",
-      type: "group",
+      type: "group" as const,
+      className: MODEL_SETTINGS_GROUP_CLASS,
       label: t("composer.query.serviceTier.group"),
-      children: availableServiceTiers.map((option) => ({
-        key: `serviceTier:${option.key}`,
-        label: itemLabel(translatedModelOptionLabel("composer.query.serviceTier", option, t)),
-        extra:
-          (selectedServiceTier || modelOverride.serviceTier || "STANDARD") === option.key
-            ? React.createElement(MaterialIcon, { name: "check" })
-            : null,
-      })),
+      children: serviceTierItems,
     },
+    { key: "model-settings-divider", type: "divider" as const },
     {
-      key: "model-submenu",
-      popupClassName: presentationClasses("query-settings-submenu"),
-      label: itemLabel(selectedModelLabel || activeModelKey || ""),
-      children: [
-        {
-          key: "models",
-          label: modelGroupLabel(
-            t("composer.query.model.group"),
-            modelListAction,
-          ),
-          type: "group",
-          children: modelMenuChildren,
-        },
-      ],
+      key: "models",
+      type: "group" as const,
+      className: MODEL_LIST_GROUP_CLASS,
+      label: modelGroupLabel(t("composer.query.model.group"), modelListAction),
+      children: modelMenuChildren,
     },
   ];
 }

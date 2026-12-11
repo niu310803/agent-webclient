@@ -29,6 +29,7 @@ export interface BTWInterruptResponse {
 export type QueryAccessLevel = "default" | "ask_for_approval" | "auto_approve" | "full_access";
 
 export interface AccessLevelUpdateParams {
+  chatId: string;
   requestId: string;
   runId: string;
   owner: RunOwner;
@@ -72,20 +73,15 @@ export interface CompactChatResponse {
   retryable?: boolean;
   level?: "summary" | "l1_tools";
   summarySource?: string;
-  preCompactEstimatedTokens?: number;
-  postCompactEstimatedTokens?: number;
-  compressionRatio?: number;
-  remainingRatio?: number;
-  releasedRatio?: number;
+  estimatedTokens?: number;
+  currentTokens?: number;
   compactionUsage?: Record<string, unknown>;
   toolsCleared?: number;
   toolsKept?: number;
-  tokensFreed?: number;
   detail?: string;
 }
 
 export interface QueryStreamParams {
-  primary?: boolean;
   requestId: string;
   message: string;
   planningMode?: boolean;

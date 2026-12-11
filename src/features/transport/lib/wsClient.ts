@@ -1,3 +1,9 @@
+import { recordWorkspaceHandshake } from "@/shared/data/auth/storageIdentity";
+import { isPlatformBackendMode } from "@/shared/config/backendMode";
+import { listLinkedChats, isGlobalChatFilter, remoteDeviceIds } from "./linkedChatList";
+import { linkRequest, linkResponse, linkIdentities } from "@/shared/data/api/linkIdentity";
+import type { PlatformRequestOptions, PlatformStreamOptions } from "./platformFrameClient";
+import type { ApiResponse } from "@/shared/data/api/dto/common";
 import type { EventDetailLevel } from "@/shared/data/eventDetailLevel";
 import { t } from "@/shared/i18n";
 import { getI18nRuntimeConfig } from "@/shared/i18n/runtime";
@@ -172,6 +178,8 @@ const MAX_PLATFORM_HEARTBEAT_INTERVAL_MS = 120_000;
 const MAX_PLATFORM_SILENCE_TIMEOUT_MS = 600_000;
 
 type PlatformWsHandshake = {
+	localWorkspace: boolean;
+	observeReceipt: boolean;
 	sessionId: string;
 	heartbeatIntervalMs: number;
 	silenceTimeoutMs: number;
@@ -207,7 +215,7 @@ function parsePlatformWsHandshake(raw: unknown): PlatformWsHandshake {
 	) {
 		throw new Error("Agent Platform protocol-v2 liveness policy is invalid");
 	}
-	return { sessionId, heartbeatIntervalMs, silenceTimeoutMs };
+	return { sessionId, heartbeatIntervalMs, silenceTimeoutMs, localWorkspace: payload.localWorkspace === true, observeReceipt: payload.observeReceipt === true };
 }
 export class WsClientDisconnectedError extends Error {
 	code: string;
@@ -429,6 +437,8 @@ export class StandaloneSocketDriver extends PlatformFrameClient {
 	private heartbeatTimeoutMs: number;
 	private readonly configuredHeartbeatTimeoutMs?: number;
 	private platformSessionId = "";
+	private catalogDevices?: Promise<string[] | undefined>;
+	private supportsObservationReceipt = false;
 	private lastHeartbeatSequence = 0;
 	private readonly reconnectBaseDelayMs: number;
 	private readonly reconnectMaxDelayMs: number;
@@ -563,6 +573,7 @@ export class StandaloneSocketDriver extends PlatformFrameClient {
 		this.socket = null;
 		this.connectPromise = null;
 		this.platformSessionId = "";
+		this.catalogDevices = undefined;
 		this.lastHeartbeatSequence = 0;
 		this.reconnectAttempt = 0;
 		this.setStatus("disconnected");
@@ -650,7 +661,8 @@ export class StandaloneSocketDriver extends PlatformFrameClient {
 				return;
 			}
 
-			const socket = this.socketFactory(this.buildSocketUrl(this.accessToken));
+			const handshakeToken = this.accessToken;
+			const socket = this.socketFactory(this.buildSocketUrl(handshakeToken));
 			this.socket = socket;
 			let didRetryHandshakeRefresh = false;
 			let deferredAnonymousHandshakeErrorTimer: ReturnType<typeof setTimeout> | null = null;
@@ -778,7 +790,9 @@ export class StandaloneSocketDriver extends PlatformFrameClient {
 					return;
 				}
 				cleanupBeforeOpen();
+				recordWorkspaceHandshake(handshakeToken, handshake.localWorkspace);
 				this.platformSessionId = handshake.sessionId;
+				this.supportsObservationReceipt = handshake.observeReceipt;
 				this.lastHeartbeatSequence = 0;
 				if (this.configuredHeartbeatTimeoutMs === undefined) {
 					this.heartbeatTimeoutMs = handshake.silenceTimeoutMs;
@@ -963,6 +977,7 @@ export class StandaloneSocketDriver extends PlatformFrameClient {
 			return;
 		}
 		this.lastSeenAt = Date.now();
+		if (frame.frame === "push" && frame.type === "agents.changed") this.catalogDevices = undefined;
 		if (frame.frame === "push" && frame.type === "connected") {
 			try {
 				this.socket?.close(1002, "duplicate connected handshake");
@@ -1021,6 +1036,7 @@ export class StandaloneSocketDriver extends PlatformFrameClient {
 		this.socket = null;
 		this.connectPromise = null;
 		this.platformSessionId = "";
+		this.catalogDevices = undefined;
 		this.lastHeartbeatSequence = 0;
 
 		if (this.disposed || this.expectedClose) {
@@ -1145,9 +1161,44 @@ export class StandaloneSocketDriver extends PlatformFrameClient {
 		}
 	}
 
+	override async request<T>(options: PlatformRequestOptions): Promise<ApiResponse<T>> {
+		const { targetDeviceId } = linkRequest(options.payload);
+		if (options.type === "/api/chats" && !options.targetDeviceId && isPlatformBackendMode() && isGlobalChatFilter(options.payload)) {
+			const devices = options.reuseAgentDirectory ? await this.catalogDevices : undefined;
+			const result = await listLinkedChats(options.payload ?? {}, opts => super.request({ ...opts, signal: options.signal }), devices);
+			return result as ApiResponse<T>;
+		}
+		const pending = super.request<T>(options);
+		if (options.type === "/api/agents" && !options.targetDeviceId && !targetDeviceId) {
+			const filters = options.payload as Record<string, unknown> | undefined;
+			if (!filters?.mode && filters?.hasWorkspace === undefined && (!filters?.scope || filters.scope === "all")) {
+				// Install at request time so an older reply cannot overwrite a new directory or a disconnect.
+				this.catalogDevices = pending.then(
+					response => Array.isArray(response.data) ? remoteDeviceIds(response.data) : undefined,
+					() => undefined,
+				);
+			}
+		}
+		const response = await pending;
+		if (!targetDeviceId && options.type !== "/api/agents") return response;
+		return { ...response, data: linkResponse(options.type, response.data, targetDeviceId) as T };
+	}
+
+	protected override requestsObservationReceipt(options: PlatformStreamOptions): boolean {
+		return this.supportsObservationReceipt && (options.type === "/api/query" || options.type === "/api/attach") &&
+			isPlatformBackendMode() && !linkRequest(options.payload).targetDeviceId;
+	}
+
+	override stream(options: PlatformStreamOptions) {
+		const { targetDeviceId } = linkRequest(options.payload);
+		if (!targetDeviceId) return super.stream(options);
+		return super.stream({ ...options, onEvent: event => options.onEvent(linkIdentities(event, targetDeviceId)) });
+	}
+
 	protected sendRequestFrame(frame: AgentPlatformRequestFrame): void {
 		// Omitted detail follows the Agent's Platform-resolved display default.
-		this.sendOutboundFrame(frame);
+		const route = linkRequest(frame.payload);
+		this.sendOutboundFrame(route.targetDeviceId ? { ...frame, ...route } : frame);
 	}
 
 	private trySendOutboundFrame(frame: WsOutboundFrame): boolean {

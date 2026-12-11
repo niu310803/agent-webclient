@@ -28,6 +28,7 @@ import { MaterialIcon } from "@/shared/ui/MaterialIcon";
 import { UiButton } from "@/shared/ui/UiButton";
 import { usePanelResize } from "@/shared/ui/usePanelResize";
 import { CopyInfoModal } from "@/shared/ui/CopyInfoModal";
+import { BottomSheet } from "@/shared/ui/BottomSheet";
 import {
   isQuickActionsEnabled,
   isSettingsMenuEnabled,
@@ -70,7 +71,7 @@ import { selectPrimaryNavigation } from "../lib/primaryNavigation";
 import { supportsPrimaryChat } from "@/features/chats/lib/primaryChatIntent";
 import { SidebarAgentNavigation } from "./SidebarAgentNavigation";
 import { splitSidebarWorkers } from "../lib/sidebarNavigation";
-import { readStoredGeneralAgentKey, persistGeneralAgentKey } from "../lib/generalAgentPreference";
+import { readStoredGeneralAgentKey, persistGeneralAgentKey } from "@/shared/utils/generalAgentPreference";
 import "./WorkerNavigator.module.css";
 const presentationClasses = bindCssModuleClasses({ ...sharedPresentation });
 
@@ -178,6 +179,8 @@ interface WorkerNavigatorProps {
   onOpenSearch: () => void;
   renderSettingsMenu: (close: () => void) => React.ReactNode;
   settingsSummary?: React.ReactNode;
+  /** 递增这个序号表示移动端壳层要求重新打开设置菜单（例如页面抽屉刚关闭）。 */
+  settingsMenuReopenToken?: number;
 }
 
 export const WorkerNavigator: React.FC<WorkerNavigatorProps> = ({
@@ -189,6 +192,7 @@ export const WorkerNavigator: React.FC<WorkerNavigatorProps> = ({
   onOpenSearch,
   renderSettingsMenu,
   settingsSummary,
+  settingsMenuReopenToken,
 }) => {
   const { modal } = AntdApp.useApp();
   const { state, stateRef, dispatch, querySessionsRef } = useAppContext();
@@ -309,7 +313,7 @@ export const WorkerNavigator: React.FC<WorkerNavigatorProps> = ({
   const primaryAgentKeys = useMemo(() => new Set(state.agents.filter(agent => supportsPrimaryChat(agent.mode)).map(agent => agent.key)), [state.agents]);
   const generalWorkers = splitSidebarWorkers(state.workerRows, state.agents).general.filter(row => !primaryAgentKeys.has(row.sourceId));
   const currentGeneralKey = generalWorkers.some(row => row.key === generalAgentKey)
-    ? generalAgentKey : generalWorkers[0]?.key || "";
+    ? generalAgentKey : "";
   useEffect(() => {
     // Keep a valid saved choice when routing or initial hydration selects another Agent.
     if (!generalWorkers.some(row => row.key === generalAgentKey) &&
@@ -327,6 +331,15 @@ export const WorkerNavigator: React.FC<WorkerNavigatorProps> = ({
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [settingsMenuOpen]);
+
+  // 移动端从设置菜单进过页面后，壳层会用递增的序号要求把菜单原样打开。
+  const settingsMenuReopenTokenRef = useRef(settingsMenuReopenToken ?? 0);
+  useEffect(() => {
+    const token = settingsMenuReopenToken ?? 0;
+    if (token === settingsMenuReopenTokenRef.current) return;
+    settingsMenuReopenTokenRef.current = token;
+    if (mobile && settingsMenuEnabled) setSettingsMenuOpen(true);
+  }, [mobile, settingsMenuEnabled, settingsMenuReopenToken]);
 
   const handleSelectChat = (chatId: string) => {
     window.dispatchEvent(
@@ -664,6 +677,30 @@ export const WorkerNavigator: React.FC<WorkerNavigatorProps> = ({
     )
     : undefined;
 
+  // 设置入口在移动端是底部抽屉的触发器，桌面端则是气泡菜单的锚点。
+  const settingsTrigger = (
+    <UiButton
+      className={presentationClasses("icon-btn ui-icon-hover-24")}
+      id="settings-btn"
+      variant="ghost"
+      aria-label={t("leftSidebar.openSettingsMenu")}
+      aria-haspopup={mobile ? "dialog" : "menu"}
+      aria-expanded={settingsMenuOpen}
+      onClick={mobile ? () => setSettingsMenuOpen(open => !open) : undefined}
+    >
+      <MaterialIcon
+        name="settings"
+        className="ui-icon-hover-24-target"
+      />
+      {expanded && (
+        <>
+          <span>{t("leftSidebar.settings")}</span>
+          {settingsSummary}
+        </>
+      )}
+    </UiButton>
+  );
+
   return (
     <SidebarTouchContext.Provider value={mobile && sorting}>
       <aside
@@ -903,37 +940,34 @@ export const WorkerNavigator: React.FC<WorkerNavigatorProps> = ({
           </Spin>
         </div>
         {settingsMenuEnabled ? (
-          <Popover
-            open={settingsMenuOpen}
-            trigger={expanded ? "click" : "hover"}
-            placement="top"
-            arrow={false}
-            classNames={{
-              root: "sidebar-settings-popover",
-            }}
-            onOpenChange={setSettingsMenuOpen}
-            content={renderSettingsMenu(() => setSettingsMenuOpen(false))}
-          >
-            <UiButton
-              className={presentationClasses("icon-btn ui-icon-hover-24")}
-              id="settings-btn"
-              variant="ghost"
-              aria-label={t("leftSidebar.openSettingsMenu")}
-              aria-haspopup="menu"
-              aria-expanded={settingsMenuOpen}
+          mobile ? (
+            <>
+              {settingsTrigger}
+              <BottomSheet
+                open={settingsMenuOpen}
+                onClose={() => setSettingsMenuOpen(false)}
+                ariaLabel={t("leftSidebar.settings")}
+                getContainer=".layout-mobile"
+                rootClassName="worker-settings-sheet"
+              >
+                {renderSettingsMenu(() => setSettingsMenuOpen(false))}
+              </BottomSheet>
+            </>
+          ) : (
+            <Popover
+              open={settingsMenuOpen}
+              trigger={expanded ? "click" : "hover"}
+              placement="top"
+              arrow={false}
+              classNames={{
+                root: "sidebar-settings-popover",
+              }}
+              onOpenChange={setSettingsMenuOpen}
+              content={renderSettingsMenu(() => setSettingsMenuOpen(false))}
             >
-              <MaterialIcon
-                name="settings"
-                className="ui-icon-hover-24-target"
-              />
-              {expanded && (
-                <>
-                  <span>{t("leftSidebar.settings")}</span>
-                  {settingsSummary}
-                </>
-              )}
-            </UiButton>
-          </Popover>
+              {settingsTrigger}
+            </Popover>
+          )
         ) : null}
       </aside>
 

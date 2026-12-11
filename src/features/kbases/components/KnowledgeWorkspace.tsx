@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Alert, Button, Drawer, Empty, Input, InputNumber, Popconfirm, Select, Spin, Table, Tabs, Tag, Tooltip, Typography } from "antd";
+import { Alert, Drawer, Empty, Input, InputNumber, Popconfirm, Select, Spin, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import { t } from "@/shared/i18n";
 import { MaterialIcon } from "@/shared/ui/MaterialIcon";
 import { SearchFilterBar } from "@/shared/ui/SearchFilterBar";
 import { UiButton } from "@/shared/ui/UiButton";
+import { BottomSheet } from "@/shared/ui/BottomSheet";
 import { deleteKBase, filesKBase, readKBase, refreshKBase, searchKBase, statusKBase } from "@/shared/data/api/requests/kbases";
 import type { KnowledgeBase, KnowledgeBaseStatus, KnowledgeDocument, KnowledgeRead, KnowledgeSearch, RetrievalMethod } from "@/shared/data/api/dto/kbases";
 import { documentSource, libraryCollections } from "../lib/documentSource";
@@ -12,11 +13,12 @@ import styles from "./KBasesConsole.module.css";
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-export function KnowledgeWorkspace({ library, onEdit, onChanged, onDeleted }: {
+export function KnowledgeWorkspace({ library, onEdit, onChanged, onDeleted, mobile = false }: {
   library: KnowledgeBase;
   onEdit: () => void;
   onChanged: () => Promise<void>;
   onDeleted: () => void;
+  mobile?: boolean;
 }) {
   const indexed = Boolean(library.indexedAt);
   const sources = libraryCollections(library);
@@ -45,6 +47,7 @@ export function KnowledgeWorkspace({ library, onEdit, onChanged, onDeleted }: {
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState("");
   const [open, setOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const searchAbort = useRef<AbortController>();
   const readAbort = useRef<AbortController>();
 
@@ -102,11 +105,27 @@ export function KnowledgeWorkspace({ library, onEdit, onChanged, onDeleted }: {
     {library.state === "indexing" && <Alert type="info" showIcon message={t("kbases.indexingHint")} />}
   </div>;
   const actions = <div className={styles.actions}>
-    <UiButton size="sm" variant="ghost" iconOnly aria-label={t("kbases.edit")} title={t("kbases.edit")} disabled={library.invalidId || busy || library.state === "indexing"} onClick={onEdit}><MaterialIcon name="edit" /></UiButton>
-    <UiButton size="sm" loading={library.state === "indexing" || busy} disabled={library.invalidId || busy} onClick={() => void perform(() => refreshKBase(library.id))}><MaterialIcon name="refresh" />{t("kbases.update")}</UiButton>
-    <Popconfirm disabled={library.invalidId || busy || library.state === "indexing"} title={t("kbases.deleteConfirm")} description={t("kbases.deleteHint")} onOpenChange={open => { if (open) setDeleteRevision(library.baseRevision || ""); }} onConfirm={() => perform(async () => { await deleteKBase(library.id, deleteRevision); onDeleted(); })}>
-      <UiButton size="sm" variant="ghost" iconOnly className={styles.deleteButton} aria-label={t("kbases.delete")} title={t("kbases.delete")} disabled={library.invalidId || busy || library.state === "indexing"}><MaterialIcon name="delete" /></UiButton>
-    </Popconfirm>
+    {mobile ? (
+      <UiButton
+        size="sm"
+        variant="ghost"
+        iconOnly
+        className="ui-icon-hover-24"
+        aria-label={t("kbases.mobile.moreActions")}
+        title={t("kbases.mobile.moreActions")}
+        onClick={() => setActionsOpen(true)}
+      >
+        <MaterialIcon name="more_horiz" />
+      </UiButton>
+    ) : (
+      <>
+        <UiButton size="sm" variant="ghost" iconOnly aria-label={t("kbases.edit")} title={t("kbases.edit")} disabled={library.invalidId || busy || library.state === "indexing"} onClick={onEdit}><MaterialIcon name="edit" /></UiButton>
+        <UiButton size="sm" loading={library.state === "indexing" || busy} disabled={library.invalidId || busy} onClick={() => void perform(() => refreshKBase(library.id))}><MaterialIcon name="refresh" />{t("kbases.update")}</UiButton>
+        <Popconfirm disabled={library.invalidId || busy || library.state === "indexing"} title={t("kbases.deleteConfirm")} description={t("kbases.deleteHint")} onOpenChange={open => { if (open) setDeleteRevision(library.baseRevision || ""); }} onConfirm={() => perform(async () => { await deleteKBase(library.id, deleteRevision); onDeleted(); })}>
+          <UiButton size="sm" variant="ghost" iconOnly className={styles.deleteButton} aria-label={t("kbases.delete")} title={t("kbases.delete")} disabled={library.invalidId || busy || library.state === "indexing"}><MaterialIcon name="delete" /></UiButton>
+        </Popconfirm>
+      </>
+    )}
   </div>;
 
   return <>
@@ -121,7 +140,7 @@ export function KnowledgeWorkspace({ library, onEdit, onChanged, onDeleted }: {
           {fileError && <Alert type="error" showIcon message={fileError} />}
           {fileIncomplete && <Alert type="warning" showIcon message={t("kbases.incomplete")} />}
           {indexed ? <Table<KnowledgeDocument> loading={fileLoading} rowKey="file" dataSource={visibleFiles} size="small" pagination={{ current: documentPage, onChange: setDocumentPage, pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }} locale={{ emptyText: t(fileError ? "kbases.documentsUnavailable" : "kbases.noDocuments") }} columns={[
-            { title: t("kbases.file"), dataIndex: "file", render: (ref: string, file) => <Button className={styles.documentLink} type="link" icon={<MaterialIcon name="description" />} onClick={() => void read(ref)}>{documentSource(file).relativePath}</Button> },
+            { title: t("kbases.file"), dataIndex: "file", render: (ref: string, file) => <button type="button" className={styles.documentLink} onClick={() => void read(ref)}><MaterialIcon name="description" /><span className={styles.documentLinkText}>{documentSource(file).relativePath}</span></button> },
             { title: t("kbases.collection"), key: "collection", width: 140, render: (_, file) => <button type="button" className={styles.collectionLink} title={t("kbases.showCollection")} onClick={() => selectDocumentCollection(documentSource(file).collection)}>{documentSource(file).collection}</button> },
             { title: t("kbases.bytes"), dataIndex: "bytes", width: 90, align: "right", responsive: ["sm"] },
           ]} /> : <Empty description={t("kbases.buildHint")} />}
@@ -151,7 +170,7 @@ export function KnowledgeWorkspace({ library, onEdit, onChanged, onDeleted }: {
             {((Array.isArray(results.trace?.degraded) ? results.trace.degraded.length > 0 : results.trace?.degraded) || results.trace?.candidateBudgetExhausted) && <Alert type="warning" showIcon message={t("kbases.incomplete")} />}
             {results.results.length === 0 && <Empty description={t("kbases.noHits")} />}
             {results.results.map(hit => { const source = documentSource(hit); return <article key={hit.resultId} className={styles.hit}>
-              <div className={styles.hitHeading}><Button className={styles.documentLink} type="link" onClick={() => void read(hit.file)}>{hit.title || source.relativePath}</Button><Tag>{source.collection}</Tag><Tooltip title={t("kbases.similarityHint")}><Tag>{t("kbases.similarity")}: {hit.scoreType === "vector_similarity" && typeof hit.score === "number" && Number.isFinite(hit.score) ? hit.score.toFixed(4) : "—"}</Tag></Tooltip></div>
+              <div className={styles.hitHeading}><button type="button" className={styles.documentLink} onClick={() => void read(hit.file)}><span className={styles.documentLinkText}>{hit.title || source.relativePath}</span></button><Tag>{source.collection}</Tag><Tooltip title={t("kbases.similarityHint")}><Tag>{t("kbases.similarity")}: {hit.scoreType === "vector_similarity" && typeof hit.score === "number" && Number.isFinite(hit.score) ? hit.score.toFixed(4) : "—"}</Tag></Tooltip></div>
               <div className={styles.hitPath} title={hit.file}>{source.relativePath}</div>
               <div className={styles.hitRange} title={hit.chunk?.id}>{hit.chunk ? `${t("kbases.chunk")} ${hit.chunk.seq + 1} · ` : ""}{t("kbases.lines", { start: hit.evidence.range.lineStart, end: hit.evidence.range.lineEnd })}</div>
               <pre>{hit.evidence.text}</pre>
@@ -163,5 +182,60 @@ export function KnowledgeWorkspace({ library, onEdit, onChanged, onDeleted }: {
     <Drawer title={document?.file || t("kbases.preview")} open={open} width="min(720px, 100vw)" onClose={() => { readAbort.current?.abort(); setOpen(false); }}>
       <Spin spinning={reading}>{readError ? <Alert type="error" showIcon message={readError} /> : <pre className={styles.content}>{document?.evidence?.text || document?.body}</pre>}{document?.readRange?.hasMore && <Alert type="info" showIcon message={t("kbases.previewLimit")} />}</Spin>
     </Drawer>
+    {mobile ? (
+      <BottomSheet
+        open={actionsOpen}
+        onClose={() => setActionsOpen(false)}
+        ariaLabel={t("kbases.mobile.moreActions")}
+        getContainer=".layout-mobile"
+      >
+        <div className="kbases-actions-list">
+          <div className="kbases-actions-title">{library.name}</div>
+          <button
+            type="button"
+            className="kbases-actions-row"
+            disabled={library.invalidId || busy || library.state === "indexing"}
+            onClick={() => {
+              setActionsOpen(false);
+              onEdit();
+            }}
+          >
+            <MaterialIcon name="edit" />
+            <span>{t("kbases.edit")}</span>
+          </button>
+          <button
+            type="button"
+            className="kbases-actions-row"
+            disabled={library.invalidId || busy || library.state === "indexing"}
+            onClick={() => {
+              setActionsOpen(false);
+              void perform(() => refreshKBase(library.id));
+            }}
+          >
+            <MaterialIcon name="refresh" />
+            <span>{t("kbases.update")}</span>
+          </button>
+          <Popconfirm
+            disabled={library.invalidId || busy || library.state === "indexing"}
+            title={t("kbases.deleteConfirm")}
+            description={t("kbases.deleteHint")}
+            onOpenChange={open => { if (open) setDeleteRevision(library.baseRevision || ""); }}
+            onConfirm={() => {
+              setActionsOpen(false);
+              return perform(async () => { await deleteKBase(library.id, deleteRevision); onDeleted(); });
+            }}
+          >
+            <button
+              type="button"
+              className="kbases-actions-row is-danger"
+              disabled={library.invalidId || busy || library.state === "indexing"}
+            >
+              <MaterialIcon name="delete" />
+              <span>{t("kbases.delete")}</span>
+            </button>
+          </Popconfirm>
+        </div>
+      </BottomSheet>
+    ) : null}
   </>;
 }

@@ -27,6 +27,65 @@ describe("independent conversation surface layout contracts", () => {
     );
   });
 
+  it("centers the mobile top-bar title through symmetric side slots", () => {
+    const mobileStyles = readFileSync(
+      join(__dirname, "MobileLayout.module.css"),
+      "utf8",
+    );
+    const railWidth = /:global\(\.nav-left\)\s*\{[^}]*[;\s]width:\s*(\d+)px/.exec(mobileStyles)?.[1];
+    const actionsWidth =
+      /:global\(\.mobile-topbar-actions\)\s*\{[^}]*width:\s*(\d+)px/.exec(mobileStyles)?.[1];
+
+    expect(railWidth).toBeDefined();
+    expect(actionsWidth).toBe(railWidth);
+    expect(mobileStyles).toMatch(
+      /:global\(\.mobile-topbar-actions\)\s*\{[^}]*justify-content:\s*flex-end;/,
+    );
+  });
+
+  it("matches the mobile top-bar action gap to the viewport inset", () => {
+    const mobileStyles = readFileSync(
+      join(__dirname, "MobileLayout.module.css"),
+      "utf8",
+    );
+    const topBarPadding = Number(
+      /:global\(\.top-nav\)\s*\{[^}]*padding:\s*env\([^)]*\)\s+(\d+)px/.exec(mobileStyles)?.[1],
+    );
+    const buttonSize = Number(
+      /:global\(\.mobile-header-action\.ui-btn\)\s*\{[^}]*flex:\s*0 0 (\d+)px/.exec(mobileStyles)?.[1],
+    );
+    const iconSize = Number(
+      /:global\(\.mobile-header-action\)\s+:global\(\.material-icon\)[^{]*\{[^}]*width:\s*(\d+)px/.exec(mobileStyles)?.[1],
+    );
+    const actionGap = Number(
+      /:global\(\.mobile-topbar-actions\)\s*\{[^}]*gap:\s*(\d+)(?:px)?;/.exec(mobileStyles)?.[1],
+    );
+
+    expect(topBarPadding).toBeGreaterThan(0);
+    expect(buttonSize).toBeGreaterThan(0);
+    expect(iconSize).toBeGreaterThan(0);
+    // 图标在按钮内各内缩一半：图标之间与图标到屏幕边缘的空隙要一样宽。
+    const iconInset = (buttonSize - iconSize) / 2;
+    expect(topBarPadding + iconInset).toBe(actionGap + iconInset * 2);
+  });
+
+  it("lets the mobile title take the left slot slack before truncating", () => {
+    const mobileStyles = readFileSync(
+      join(__dirname, "MobileLayout.module.css"),
+      "utf8",
+    );
+    const navLeftRule =
+      /:global\(\.nav-left\)\s*\{([^}]*)\}/.exec(mobileStyles)?.[1] ?? "";
+    const nameRule =
+      /:global\(\.current-worker-name\)\s*\{([^}]*)\}/.exec(mobileStyles)?.[1] ?? "";
+
+    // 左侧槽位只有一枚按钮：空间不足时先收缩让出留白，但不小于按钮本身。
+    expect(navLeftRule).toMatch(/flex:\s*0\s+[1-9]\d*\s+auto/);
+    expect(navLeftRule).toMatch(/min-width:\s*40px/);
+    // 名称没有固定宽度上限，只有真正放不下时才省略。
+    expect(nameRule).not.toMatch(/max-width:\s*\d/);
+  });
+
   it("makes the whole app shell the file drop surface on route shells", () => {
     // Neither route shell has a conversation column, so the composer hint and
     // the drop receiver live on the shell root instead of only the composer.

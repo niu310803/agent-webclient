@@ -1,6 +1,7 @@
 import { restoreComposerModels, type ComposerModelState } from "./composerModelSelection";
 import type { QueryModelOverride, QueryAccessLevel } from "@/shared/data";
 import { restoreComposerAccessLevels, type ComposerAccessState, type ComposerAccessTarget } from "./composerAccessLevel";
+import type { RunAccessLevelSnapshot } from "@/features/runs/lib/accessLevel";
 import type { Agent } from "@/features/agents/lib/agentState";
 
 export interface ComposerRequiredSkill {
@@ -45,6 +46,7 @@ export interface SubmissionDraft {
   references: unknown[];
   uploadChatId?: string;
   schemaVersion: 2;
+  literalNewChatDraft?: boolean;
   version: number;
 }
 
@@ -62,6 +64,7 @@ export interface ComposerState extends ComposerAccessState, ComposerModelState {
   mentionActiveIndex: number;
   composerDraft: string;
   composerDraftByChatId: Record<string, string>;
+  literalNewChatDraft: boolean;
   pendingSteers: Record<string, PendingSteer[]>;
   restoredSteerReferencesByChatId: Record<string, unknown[]>;
 }
@@ -88,9 +91,10 @@ export type ComposerAction =
   | { type: "SET_SKILL_REJECTION"; rejection: ComposerState["skillRejection"] }
   | { type: "SYNC_COMPOSER_MODEL"; chatId: string; value: QueryModelOverride; initializeOnly?: boolean }
   | { type: "SET_COMPOSER_MODEL"; target: ComposerAccessTarget; value: QueryModelOverride; initializeOnly?: boolean }
+  | { type: "SET_PENDING_AGENT_MODEL"; target: ComposerAccessTarget; value: QueryModelOverride | null }
   | { type: "SET_COMPOSER_ACCESS_LEVEL"; target: ComposerAccessTarget; value: QueryAccessLevel | undefined; initializeOnly?: boolean }
-  | { type: "SYNC_COMPOSER_ACCESS_LEVEL"; chatId: string; value: QueryAccessLevel; initializeOnly?: boolean }
-  | { type: "SET_COMPOSER_DRAFT"; draft: string }
+  | { type: "SYNC_COMPOSER_ACCESS_LEVEL"; chatId: string; scope?: string; snapshot: RunAccessLevelSnapshot }
+  | { type: "SET_COMPOSER_DRAFT"; draft: string; literal?: boolean }
   | ComposerSteerAction
   | ComposerInteractionAction;
 
@@ -110,6 +114,7 @@ export function createInitialComposerState(): ComposerState {
     mentionActiveIndex: 0,
     composerDraft: "",
     composerDraftByChatId: {},
+    literalNewChatDraft: false,
     pendingSteers: {},
     restoredSteerReferencesByChatId: {},
   };

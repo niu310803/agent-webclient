@@ -12,13 +12,17 @@ Standalone 支持浅色/深色/跟随系统、内置薄雾、PNG/JPEG 背景与 
 
 ## 这个项目是什么
 
-`agent-webclient` 是 AGW / AGENT 协议的 Web 客户端。它不包含智能体后端，也不定义模型、工具、调度、记忆或权限的最终语义；它消费上游 `/api/*` 与 `/ws` 能力，为智能体平台提供统一前端。
+`agent-webclient` 是 AGENT 协议的 Web 客户端。它不包含智能体后端，也不定义模型、工具、调度、记忆或权限的最终语义；它消费上游 `/api/*` 与 `/ws` 能力，为智能体平台提供统一前端。
 
 公开对话分享不由本项目运行或代理。Desktop 向 Tunnel 一次提交 `ConversationSnapshotV1` 和已发布的 HTML 附件；Tunnel 保存冻结副本，并在公开 `/share/{shareId}` 使用当前分享渲染包生成 HTML。
 
-对话静态 HTML 使用 `ConversationPreview → ConversationStage` 的统一展示链路和严格的 `ConversationSnapshotV1` parser。`npm run release:conversation-export` 独立构建模板、manifest、JS、CSS 和字体，并更新 Tunnel 的当前渲染包；普通 WebClient 构建和 Program Bundle 不包含或发布它。模板引用内容 Hash 资源并保留 SRI；Tunnel 使用当前资源集渲染新页面，同时保留历史资源集供已有 HTML 引用。Desktop 的本地 HTML 导出仍从 Tunnel 获取当前模板后在本地组装文件，附件预览仅在在线分享页可用。
+对话静态 HTML 使用 `ConversationPreview → ConversationStage` 的统一展示链路和严格的 `ConversationSnapshotV1` parser。`npm run release:conversation-export` 独立构建模板、manifest、JS、CSS 和字体，并输出 `dist/conversation-export.zip`，管理员在 Hub 版本管理页上传后手动启用；普通 WebClient 构建和 Program Bundle 不包含或发布它。模板引用内容 Hash 资源并保留 SRI；Tunnel 使用当前资源集渲染新页面，同时保留历史资源集供已有 HTML 引用。Desktop 的本地 HTML 导出仍从 Tunnel 获取当前模板后在本地组装文件，附件预览仅在在线分享页可用。
 
 分享运行时通过 Ant Design `ConfigProvider` 将页面 nonce 传给动态样式。Tunnel 每次渲染分享或返回可下载模板时，都会生成独立的 32 字节随机 nonce，同时填入 CSP 与 `conversation-export-style-nonce` 元数据；本地导出客户端仍只替换 Snapshot、资产 origin 和品牌占位符，不需要生成 nonce。新增运行时资产必须发布为新 hash 集合，不能覆盖历史资源。
+
+每份 HTML 的 `conversation-export-asset-set` 同时绑定主 JS/CSS 和 HTML 附件预览的 bootstrap；iframe 请求携带 `embed=1&assetSet=<父页面版本>`，指定版本缺失时显示预览失败并保留下载入口，不改用当前版本。动态 JS 和独立 SVG 使用 `runtime.js` 所在版本目录，CSS 字体使用同包相对路径，Material 图标精灵随 HTML 内嵌。构建检查拒绝 CSS 引用包外资源。Desktop 的模板缓存策略保持不变；附件原文自带的第三方 HTTPS 依赖不属于渲染包，也不做 URL 改写。
+
+公开分享中的已闭合完整 HTML 代码块默认显示静态视图，片段默认显示代码并可手动预览；残缺块禁用视图。`ShareHtmlCodeBlock` 负责切换、复制原文、放大与重试，和附件适配器 `ShareHtmlPreview` 共用 `ShareHtmlFrame` 的文档绑定通道。正文只在可见且选中视图时占用现有并发槽位，离屏／切换／关闭时销毁 iframe 并取消读取，成功以 bootstrap 的 `rendered` 通知为准。短内容按实测高度展示，内联上限为 `min(600px, 70vh)`。正文入口 `/share/{id}/html-preview?assetSet=<父页面版本>` 只返回预览壳，原文经端口一次交付；DOMPurify 只清理预览副本，HTTP CSP 阻止内容脚本、外部资源和导航，保留 HTML/CSS/SVG 与 CSS 动画。聊天、Desktop 面板、本地离线导出和 HTML 附件的既有权限不变。发布时先部署支持该入口的 Hub，再上传、启用模板 ZIP；回滚重新启用旧模板。
 
 分享和 HTML 将同一轮的执行过程、引导语句和交互记录按时间顺序收进一个默认折叠的区域。展开后可查看只读的 `awaiting-answer` 卡片。最终答复、生成图片和终态错误直接显示。Snapshot V1 的可选 `turn.error` 转成一条终态错误，旧失败快照使用通用提示。Markdown 由 Platform 生成问答摘要，包含未完成状态和错误兜底，不包含交互明细。发布时先交付兼容新字段的 Tunnel 渲染资源，再交付 Platform／Desktop；旧快照缺失的交互和具体原因需从原对话重新分享，不做历史回填。
 
@@ -41,7 +45,7 @@ BOT 是独立的 Native mode。Agent 管理支持创建与编辑 BOT；机器人
 
 BOT 聊天沿用普通对话布局，不增加主聊天／分身标识、返回主聊天按钮或分身历史入口。BOT 所有聊天隐藏规划和终端入口，主聊天另隐藏模型及编辑开关；其余 mode 仍使用后端 interactionConfig。重新开始会先显示严重影响提示：旧分身结果仍在旧聊天，不会转投新主聊天，排队工作可能取消；确认后归档旧主聊天，再以 /api/send 开新主聊天。主聊天运行或待确认时不允许重新开始。
 
-只有 BOT 聊天的主 lane 输入走 /api/send，由 Platform 为主聊天排队或交给分身；GENERAL、CODER、KBASE、TEAM、EXECUTOR 保持原 query/steer 体验：客户端按自己看到的 Run 状态，空闲时发 /api/query，运行中进入本地待发送区并经 /api/steer 提交，等待项期间不允许发送。Platform 内部同样经 mailbox 中转，但 query 遇到忙碌会话返回冲突，steer 只插入指定 Run 并沿用客户端 steerId。入口只按 Agent mode 判定（`features/composer/lib/messageEntry.ts`），不按后端模式另分规则。BTW/explain、等待项作答、空白继续、规划批准与语音协议本轮不改；Gateway 独立部署没有 /api/send，保留原 Query/steer 路径。BOT 的语音/WebApp 支持、进行中筛选与跨 Run 最终结果关联仍待讨论，不标记为已交付。
+Platform 与 Desktop 的 BOT 主 lane 输入走 `/api/send`，由 Platform 排队或交给分身。其他 mode 与 Gateway 继续使用 query/steer。空闲时客户端发 `/api/query`，运行中进入本地待发送区并经 `/api/steer` 提交，等待项期间禁用普通发送。query 遇到忙碌会话返回冲突，steer 插入指定 Run 并沿用客户端 steerId。入口判定见 `features/composer/lib/messageEntry.ts`。BTW/explain、等待项作答、空白继续、规划批准与语音协议本轮不改。BOT 的语音/WebApp 支持、进行中筛选与跨 Run 最终结果关联仍待讨论，不标记为已交付。
 
 ![智能体对话工作台](docs/images/screenshots/main-workspace.png)
 
@@ -75,11 +79,11 @@ BOT 聊天沿用普通对话布局，不增加主聊天／分身标识、返回�
 
 ### 业务视图容器
 
-支持 VIEW 连接器的 HTML/QLC 结果展示与 HITL 表单，管理页并列展示 MCP / CLI / VIEW。新 VIEW 使用隔离 iframe 和 Chat 快照；旧 Viewport HTML 和 Frontend Tool 容器保持兼容。接入契约见 [VIEW连接器](docs/46-交互容器-VIEW连接器.md)。后端可以把业务页面、工具界面或表单视图交给前端展示，前端负责加载、初始化、通信、提交和关闭。Artifact 面板支持图片、PDF、HTML、文本、音频、视频、Office 等文件预览。
+VIEW 连接器使用 Chat 快照和隔离 iframe 展示 HTML，QLC 提供 JSON 兜底。HITL 表单由宿主收集和提交。Frontend Tool 保留独立容器。Artifact 面板提供常见文件预览，支持的 Office 格式可通过在线服务预览。接入细节见 [VIEW 连接器](docs/46-交互容器-VIEW连接器.md)。
 
-Chat 图片与 Artifact 使用后端返回的不含 `chatId` 的 ChatScope `<relativePath>` URL。前端统一分类：ChatScope 在内部加当前 chatId 后转为 `GET /api/resource?file=...`，普通 Agent 的 Workspace POSIX 绝对路径与 `/tmp/...` 转为带 `chatId` 的鉴权请求，TEAM 使用自己的 Workspace 和临时根判权；HTTP(S)、`data:`、`blob:` 原样使用。真实 `/api/resource`、`file://`、`<currentChatId>/<relativePath>` 和 traversal 都不是 Markdown 地址，不发起请求；历史 endpoint Markdown 不迁移且不再预览。
+Markdown 内的 Chat 资源使用 `@chat/...`，Workspace 文件使用 `@workspace/...` 或由 Platform 校验的主机绝对路径。资源读取、预览和下载规则见 [Artifact 与资源预览](docs/33-运行时间线-Artifact发布与资源预览.md)。
 
-![业务视图容器](docs/images/screenshots/business-viewport.png)
+![HTML 表单示意](docs/images/screenshots/business-viewport.png)
 
 ### 侧边栏与管理入口
 
@@ -111,7 +115,7 @@ Composer 连接器目录、挂载状态和开关写入统一经请求路由：Pl
 - Node.js 18+
 - npm 9+
 - GNU Make
-- 可访问的 AGW / AGENT API 服务
+- 可访问的 AGENT API 服务
 
 ### 1. 初始化配置
 
@@ -126,8 +130,8 @@ BASE_URL=http://localhost:11949
 ```
 
 - `PORT`：可选。本地开发端口，未设置时默认使用 `11948`；也可由 CLI args、环境变量或 Desktop 宿主注入。
-- `BASE_URL`：AGW / AGENT 后端地址，前端会把 `/api/*` 和 `/ws` 代理到这里。
-- `BACKEND_MODE`：默认 `platform`，保留 Bearer Token；设置为 `gateway` 时使用同源 Session Cookie，并在最终 401 后进入 Gateway 配置的登录流程。
+- `BASE_URL`：Platform 或 Bot Gateway地址，前端会把 `/api/*` 和 `/ws` 代理到这里。
+- `BACKEND_MODE`：默认 `platform`，保留 Bearer Token；官网 Bot 部署设置为 `gateway`，使用 Bot Gateway 的同源 Session Cookie，并在最终 401 后进入 SSO 登录流程。
 
 ### 2. 安装依赖并启动
 
@@ -152,7 +156,9 @@ make test
 make build
 ```
 
-普通构建产物输出到 `dist/`，不构建分享渲染包。需要更新 Tunnel 渲染资源时单独执行 `npm run release:conversation-export`；该命令构建并校验 `dist/export/`，然后替换 Tunnel 的当前模板、manifest 和当前 asset-set，保留历史资源集。
+普通构建产物输出到 `dist/`，不构建分享渲染包。需要更新 Tunnel 渲染资源时单独执行 `npm run release:conversation-export`；该命令构建并校验 `dist/export/`，输出 `dist/conversation-export.zip`；不读取或修改 Hub 仓库。管理员上传后手动启用，历史资源集保留。
+
+assetSet 是 HTML 与静态资源完整内容的 SHA-256；manifest 的 `build.commit` / `build.dirty` 仅记录构建开始时的来源，null 表示未知，来源变化不改变内容版本。`npm run sync:conversation-export` 和 `npm run check:conversation-export-sync` 只用于维护 Hub 内置初始包，普通校验与发布不执行源码同步。
 
 分享与应用预览复用纯展示组件。图片打开/下载/重试、技能头像、选中文本定位、复制和运行状态由宿主通过现有交互上下文注入；导出构建检查实际发出的全部模块（含异步依赖），禁止主应用状态、资源鉴权客户端和连接控制混入。固定 HTML bootstrap 必须是单文件，且只含文档准备逻辑；全部资源由同一次 manifest/hash/SRI 发布。
 
@@ -190,15 +196,15 @@ Program Bundle 包含 `manifest.json`、`.env.example`、`frontend/dist/` 和 De
 | 变量 | 必填 | 说明 |
 | --- | --- | --- |
 | `PORT` | 否 | 本地开发端口；Program Bundle 运行时由 Desktop 宿主注入 |
-| `BASE_URL` | 是 | AGW / AGENT 后端 HTTP API 与主 `/ws` 基地址 |
+| `BASE_URL` | 是 | Platform 或 Bot Gateway HTTP API 与主 `/ws` 基地址 |
 | `VOICE_ENABLED` | 否 | 部署语音入口开关，默认 false；仍须 Platform capabilities.enabled；只支持 Platform 模式 |
-| `BACKEND_MODE` | 否 | `platform`（默认）保留 Token 认证；`gateway` 使用 Session Cookie、CSRF 与登录回跳 |
+| `BACKEND_MODE` | 否 | `platform`（默认）保留 Token 认证；`gateway` 使用 Bot Gateway 的 Session Cookie、CSRF 与 SSO 回跳 |
 | `DEBUG_PANEL_ENABLED` | 否 | 是否显示调试面板入口 |
 | `SETTINGS_MENU_ENABLED` | 否 | 是否显示设置入口 |
 | `QUICK_ACTIONS_ENABLED` | 否 | 是否启用快捷操作，默认关闭 |
 | `DEBUG_RUN_OBSERVATION_ENABLED` | 否 | 是否启用 Run 观察调试，默认关闭 |
 | `DELTA_LOGS_ENABLED` | 否 | 是否记录增量事件日志，默认关闭 |
-| `BRAND_ID` | 否 | HTML 导出品牌标识，默认 `cutej` |
+| `BRAND_ID` | 否 | 本地 HTML 导出的品牌标识，未配置或留空时输出空值 |
 | `CONVERSATION_EXPORT_ASSET_ORIGIN` | HTML 导出时是 | Tunnel 资源 origin；生产必须为 HTTPS，本地开发可使用 loopback HTTP，例如 `http://127.0.0.1:11961` |
 
 本地开发和 Program Bundle 构建复用同一组变量名。`.env` 是本地真实配置，不提交版本库。
@@ -220,7 +226,7 @@ AGW Web Client 需要一个可访问的上游智能体服务。常用入口包�
 - `GET /api/resource`
 - `GET /ws`
 
-前端统一按 `ApiResponse` 结构读取数据，并把错误包装为可展示的前端错误态。具体协议语义以后端 AGW / AGENT 服务为事实源。
+前端统一按 `ApiResponse` 结构读取数据，并把错误包装为可展示的前端错误态。具体协议语义以后端 AGENT 服务为事实源。
 
 ## 项目结构
 
@@ -244,7 +250,6 @@ scripts/                Program Bundle、协议同步和构建辅助脚本
 ### 01 应用基础
 
 - [01-应用基础-应用入口路由与布局壳层](docs/01-应用基础-应用入口路由与布局壳层.md)
-- [02-应用基础-全局状态与Reducer](docs/02-应用基础-全局状态与Reducer.md)
 - [03-应用基础-运行时配置与功能开关](docs/03-应用基础-运行时配置与功能开关.md)
 
 ### 10 协议数据
@@ -265,20 +270,15 @@ scripts/                Program Bundle、协议同步和构建辅助脚本
 ### 30 运行时间线
 
 - [30-运行时间线-时间线事件处理与渲染](docs/30-运行时间线-时间线事件处理与渲染.md)
-- [31-运行时间线-Reasoning与Planning节点](docs/31-运行时间线-Reasoning与Planning节点.md)
 - [32-运行时间线-计划事件与任务视图](docs/32-运行时间线-计划事件与任务视图.md)
 - [33-运行时间线-Artifact发布与资源预览](docs/33-运行时间线-Artifact发布与资源预览.md)
 - [34-运行时间线-统一DocumentSurface](docs/34-运行时间线-统一DocumentSurface.md)
 
 ### 40 交互容器
 
-- [40-交互容器-Viewport视图容器](docs/40-交互容器-Viewport视图容器.md)
 - [41-交互容器-FrontendTool容器协议](docs/41-交互容器-FrontendTool容器协议.md)
 - [42-交互容器-HITL-Awaiting协议与状态机](docs/42-交互容器-HITL-Awaiting协议与状态机.md)
-- [43-交互容器-HITL-Question问题交互](docs/43-交互容器-HITL-Question问题交互.md)
-- [44-交互容器-HITL-Approval审批交互](docs/44-交互容器-HITL-Approval审批交互.md)
 - [45-交互容器-HITL-Form表单HTML交互](docs/45-交互容器-HITL-Form表单HTML交互.md)
-- [46-交互容器-HITL-Plan计划决策](docs/46-交互容器-HITL-Plan计划决策.md)
 - [46-交互容器-VIEW连接器](docs/46-交互容器-VIEW连接器.md)
 
 ### 50 Worker管理
@@ -293,6 +293,7 @@ scripts/                Program Bundle、协议同步和构建辅助脚本
 - [60-页面能力-Memory页面](docs/60-页面能力-Memory页面.md)
 - [61-页面能力-Archive归档页面](docs/61-页面能力-Archive归档页面.md)
 - [62-页面能力-Automation页面](docs/62-页面能力-Automation页面.md)
+- [62-页面能力-知识库中心](docs/62-页面能力-知识库中心.md)
 - [63-页面能力-Project文件浏览器](docs/63-页面能力-Project文件浏览器.md)
 
 ### 70+ 周边能力与交付
@@ -301,7 +302,8 @@ scripts/                Program Bundle、协议同步和构建辅助脚本
 - [80-界面基础-样式主题基础UI与国际化](docs/80-界面基础-样式主题基础UI与国际化.md)
 - [81-宿主集成-Desktop宿主桥接](docs/81-宿主集成-Desktop宿主桥接.md)
 - [82-界面基础-皮肤与背景协作](docs/82-界面基础-皮肤与背景协作.md)
-- [90-交付运维-开发代理与Desktop托管](docs/90-交付运维-开发代理与生产反向代理.md)
+- [83-宿主集成-Web嵌入](docs/83-宿主集成-Web嵌入.md)
+- [90-交付运维-开发代理与Desktop托管](docs/90-交付运维-开发代理与Desktop托管.md)
 - [91-交付运维-版本化打包与部署](docs/91-交付运维-版本化打包与部署.md)
 - [92-质量验证-手工测试用例](docs/92-质量验证-手工测试用例.md)
 
@@ -332,7 +334,7 @@ make dev
 - 本仓库只提供 Web 客户端，不包含智能体后端。
 - 前端不定义后端协议的最终语义，只消费和展示后端事件。
 - 模型、工具、权限、记忆、任务调度和资源存储以后端服务为事实源。
-- 脱离可访问的 AGW / AGENT API 服务，无法完成核心联调。
+- 脱离可访问的 AGENT API 服务，无法完成核心联调。
 - 依赖方向固定为 `app/pages、app/layout → features/<domain> → shared`；页面不发数据请求，`shared` 不反向依赖应用层或领域层。
 - `npm run check:boundaries` 同时检查目录边界、Transport/Event 纯度和 feature 循环；构建与测试都会先执行该检查。
 

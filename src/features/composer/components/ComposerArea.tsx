@@ -1,3 +1,4 @@
+import { hasUrlReference } from "@/shared/contracts/references";
 import { useEmbedComposer } from "../hooks/useEmbedComposer";
 import { usesMailboxSend } from "@/features/composer/lib/messageEntry";
 import { locateSelectedTextReference } from "@/shared/data/desktop/selectedTextLocate";
@@ -5,11 +6,10 @@ import { bindCssModuleClasses } from "@/shared/utils/cssModuleClasses";
 import composerPresentation from "@/features/composer/components/ComposerPresentation.module.css";
 import { FailedSubmissions } from "./FailedSubmissions";
 import { readComposerModel } from "../lib/composerModelSelection";
-import { composerAccessKey, readComposerAccessLevel, readComposerAccessOverride, resolveComposerAccessScope } from "../lib/composerAccessLevel";
-import { SkillIcon } from "@/features/skills/components/SkillIcon";
-import { skillDisplayName, skillPackageDisplayName } from "@/shared/utils/skillDisplayName";
+import { mergeRunAccessLevel, resolveRunAccessLevel } from "@/features/runs/lib/accessLevel";
+import { readComposerAccessLevel, readComposerAccessOverride, resolveComposerAccessScope } from "../lib/composerAccessLevel";
 import { AgentConfigurationLink } from "@/features/composer/components/AgentConfigurationLink";
-import { groupSelectedPackages, setPackageSelection, skillIdentity } from "../lib/skillPackages";
+import { setPackageSelection, skillIdentity, toggleSkillSelection } from "../lib/skillPackages";
 import { SelectionAnnotations } from "@/features/selection/components/SelectionAnnotations";
 import { canContinueChat, hasQueryHistory, hasSendableContent, hasSendableQuery } from "@/features/composer/lib/sendEligibility";
 import React, {
@@ -21,7 +21,7 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import type { TextAreaRef } from "antd/es/input/TextArea";
-import { App as AntdApp, Flex, Tooltip } from "antd";
+import { App as AntdApp } from "antd";
 import {
   useAppContext,
   useAppDispatch,
@@ -41,8 +41,6 @@ import {
 import { ComposerAttachments } from "@/features/composer/components/ComposerAttachments";
 import { ComposerInput } from "@/features/composer/components/ComposerInput";
 import { useKBaseOptions } from "@/features/kbases/hooks/useKBaseOptions";
-import { unavailableKbaseIds } from "@/features/kbases/lib/kbaseOptions";
-import { KBaseSelectionTags } from "@/features/kbases/components/KBaseSelectionTags";
 import { parseLeadingAgentMention } from "@/features/composer/lib/mentionParser";
 import { resolveMentionCandidatesFromState } from "@/features/composer/lib/mentionCandidates";
 import { ComposerActions } from "@/features/composer/components/ComposerActions";
@@ -74,8 +72,7 @@ import { useComposerSlash } from "@/features/composer/hooks/useComposerSlash";
 import { useComposerWonders } from "@/features/composer/hooks/useComposerWonders";
 import { useCommandOverlayOpen } from "@/features/command-center/components/CommandOverlayProvider";
 import { useGlobalSearchOpen } from "@/features/search/components/GlobalSearchOverlayProvider";
-import { useOpenTarget } from "@/features/surfaces/hooks/useOpenTarget";
-import { isVoiceEnabled } from "@/shared/config/featureFlags";
+import { isDictationEnabled, isVoiceEnabled } from "@/shared/config/featureFlags";
 import type {
   AgentSkill,
   QueryAccessLevel,
@@ -86,13 +83,14 @@ import { resolveMainChatRuntime } from "@/features/runs/lib/runRuntimeState";
 import { areConversationInteractionsBlocked } from "@/features/conversation/lib/chatTransition";
 import { useConversationSurface } from "@/shared/ui/ConversationSurfaceContext";
 import { UiButton } from "@/shared/ui/UiButton";
-import { MaterialIcon } from "@/shared/icons/material";
 import { useHostRequiredSkills } from "@/features/composer/components/HostRequiredSkillsContext";
 import { SelectedTextFragmentsPill } from "@/features/selection/components/SelectedTextFragmentsPill";
 import { useDesktopSelectionActions } from "@/features/composer/hooks/useDesktopSelectionActions";
 import { BrowserSelectionToolbar } from "@/features/selection/components/BrowserSelectionToolbar";
 import { BrowserSelectionPanels } from "@/features/composer/components/BrowserSelectionPanels";
 import { isDesktopAppMode } from "@/shared/utils/routing";
+import { isEmbedMode } from "@/shared/config/embed";
+import { ComposerCamera } from "./ComposerCamera";
 import { isMobilePath } from "@/shared/utils/mobileRoutes";
 import { useSelectedTextFragments } from "@/features/selection/hooks/useSelectedTextFragments";
 import { useComposerSkillMenuQuery } from "../hooks/useComposerSkillMenuQuery";
@@ -100,7 +98,7 @@ import { useAgentInteraction } from "@/features/composer/hooks/useAgentInteracti
 import { isInteractionPending } from "@/shared/contracts/interaction";
 import { resolveEditingModeSync, shouldClearPlanningMode } from "@/features/composer/lib/editingModeSync";
 import { resolveSkillDisplayName } from "@/features/skills/lib/skillDisplayName";
-import { selectedTextFragmentFromAttachment } from "@/features/selection/lib/selectedTextReference";
+import { mergeSelectedTextFragments, mergeSelectionItems, selectedTextFragmentFromAttachment } from "@/features/selection/lib/selectedTextReference";
 
 import { FileDropOverlay, useFileDropTarget, useConversationFileDropReceiver, useFileDropSurfaceHost } from "@/shared/ui/ConversationFileDrop";
 import { useAgentAvailability } from "@/features/composer/hooks/useAgentAvailability";
@@ -137,7 +135,6 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
 }) => {
   const state = useAppState();
   const dispatch = useAppDispatch();
-  const openTarget = useOpenTarget();
   const isCommandOverlayOpen = useCommandOverlayOpen();
   const isGlobalSearchOpen = useGlobalSearchOpen();
   const isAnyOverlayOpen = isCommandOverlayOpen || isGlobalSearchOpen;
@@ -147,6 +144,7 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
   const { message } = AntdApp.useApp();
   const composerRef = useRef<HTMLDivElement>(null);
   const composerPillRef = useRef<HTMLDivElement>(null);
+  const composerStackRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<TextAreaRef>(null);
   const isComposingRef = useRef(false);
   const deferredSendRequestedRef = useRef(false);
@@ -157,7 +155,6 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     {},
   );
   const isRestoringDraftRef = useRef(false);
-  const isRestoringSkillsRef = useRef(false);
 
   // Restore: 当 state.composerDraft 被 reducer 更改（SET_CHAT_ID 恢复草稿）时，同步到 inputValue
   useEffect(() => {
@@ -181,6 +178,7 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
   const isFrontendActive = !!state.activeFrontendTool;
   const voiceEnabled = isVoiceEnabled() && state.voiceChat.capabilities?.enabled === true;
   const isVoiceMode = voiceEnabled && state.inputMode === "voice";
+  const dictationEnabled = isDictationEnabled();
   const currentWorker = useMemo(
     () => resolveCurrentWorkerSummary(state),
     [state],
@@ -250,6 +248,8 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     },
     state,
   });
+  const includesUrlReference = hasUrlReference(sendReferences);
+  const literalDraft = includesUrlReference || (!state.chatId && state.literalNewChatDraft);
   const fileDropReceiver = { enabled: fileDropAllowed, resetKey: `${state.chatId}:${state.workerSelectionKey}`, onDrop: handleFileDrop };
   const stageFileDragActive = useConversationFileDropReceiver(fileDropReceiver);
   const fileDrop = useFileDropTarget(fileDropReceiver);
@@ -280,14 +280,9 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     })),
     [attachments],
   );
-  const kbaseTargetAgentKey = parseLeadingAgentMention(inputValue, resolveMentionCandidatesFromState(state)).mentionAgentKey || currentAgentKey;
+  const kbaseTargetAgentKey = (!literalDraft && parseLeadingAgentMention(inputValue, resolveMentionCandidatesFromState(state)).mentionAgentKey) || currentAgentKey;
   const kbaseCatalog = useKBaseOptions(kbaseTargetAgentKey, kbaseSelection.length > 0 || kbaseTargetAgentKey !== currentAgentKey);
   const updateKbaseReferences = (libraries: import("@/features/kbases/lib/kbasesState").SelectedKBase[]) => setContextReferences("kbase", libraries.map(item => ({type:"kbase", id:item.id, name:item.name})));
-  const invalidKbaseIds = unavailableKbaseIds(kbaseCatalog.data, kbaseSelection.map(item => item.id));
-  const targetKbaseDefinition = kbaseTargetAgentKey === currentAgentKey
-    ? currentWorker?.raw?.definition as Record<string, unknown> | undefined : undefined;
-  const boundLibraryId = kbaseCatalog.data?.boundLibraryId || (targetKbaseDefinition?.kbaseConfig as {libraryId?: string} | undefined)?.libraryId;
-  const boundLibrary = boundLibraryId ? {id: boundLibraryId, name: kbaseCatalog.data?.libraries.find(item => item.id === boundLibraryId)?.name || boundLibraryId} : undefined;
   const kbaseMenuAvailable = kbaseTargetAgentKey === currentAgentKey ? interactionConfig.attachment.kbases === true : kbaseCatalog.status === "success";
   const accessScope = resolveComposerAccessScope(state.accessToken);
   const accessAgentKey = currentAgentKey || ((""));
@@ -301,11 +296,14 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
   const rawDefaultAccessLevel = currentWorker?.raw?.defaultAccessLevel;
   const defaultAccessLevel: QueryAccessLevel = rawDefaultAccessLevel === "auto_approve" || rawDefaultAccessLevel === "full_access" ? rawDefaultAccessLevel : "ask_for_approval";
   const accessOverride = readComposerAccessOverride(state, accessTarget);
-  const observedAccessLevel = state.runtimeAccessLevelByChatId?.[composerAccessKey(accessTarget)];
-  const activeAccess = state.currentChatActiveRun?.chatId === state.chatId ? state.currentChatActiveRun?.accessLevel : undefined;
-  const normalizedActiveAccess: QueryAccessLevel | undefined = activeAccess === "ask_for_approval" || activeAccess === "auto_approve" || activeAccess === "full_access" ? activeAccess : undefined;
-  const accessLevel: QueryAccessLevel = normalizedActiveAccess ||
-    ((isMainChatRunning || Boolean(state.activeAwaiting)) ? observedAccessLevel : undefined) || readComposerAccessLevel(state, accessTarget, defaultAccessLevel);
+  const observedAccess = state.runtimeAccessLevelByRun?.[JSON.stringify([accessScope, state.chatId, activeRunId])];
+  const activeSummary = state.currentChatActiveRun?.chatId === state.chatId ? state.currentChatActiveRun : null;
+  const activeAccess = activeSummary && resolveRunAccessLevel({
+    chatId: state.chatId, runId: activeRunId, activeRun: activeSummary, events: [],
+  });
+  const confirmedAccess = activeAccess ? mergeRunAccessLevel(observedAccess, activeAccess) : observedAccess;
+  const accessLevel = ((isMainChatRunning || state.activeAwaiting || activeSummary) && confirmedAccess?.accessLevel) ||
+    readComposerAccessLevel(state, accessTarget, defaultAccessLevel);
   const setAccessLevel = useCallback((value: QueryAccessLevel | undefined) => {
     dispatch({ type: "SET_COMPOSER_ACCESS_LEVEL", target: accessTarget, value });
   }, [dispatch, accessTarget]);
@@ -362,18 +360,6 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
       })),
     [activeAgentSkills, forcedSkills],
   );
-  const displayedManualSkills = useMemo(
-    () =>
-      effectiveManualSkills.map((skill) => ({
-        ...skill,
-        label: resolveSkillDisplayName(
-          activeAgentSkills,
-          skill.id,
-          skill.label,
-        ),
-      })),
-    [activeAgentSkills, effectiveManualSkills],
-  );
 
   const invalidSelectedSkills = !agentExecutionBlocked && skillCatalogQuery.status === "success" && skillCatalogQuery.data?.agentKey === currentAgentKey
     ? effectiveManualSkills.filter(skill => !activeAgentSkills.some(available => skillIdentity(available.id) === skillIdentity(skill.id)))
@@ -394,7 +380,6 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     priorRejection.current = state.skillRejection;
   }, [selectionSignature, state.skillRejection, skillCatalogQuery.status, skillCatalogQuery.data, dispatch]);
   useEffect(() => { dispatch({ type: "TOUCH_COMPOSER" }); }, [dispatch]);
-  const groupedSkills = groupSelectedPackages(skillCatalogQuery.data?.packages || [], displayedManualSkills);
 
   // Both entries come from the Platform. The editing toggle always starts off;
   // while it is shown its value is sent explicitly, and while it is hidden the
@@ -484,13 +469,13 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     if (previousReferencesSignature.current !== selectionReferencesSignature) dispatch({ type: "TOUCH_COMPOSER" });
     previousReferencesSignature.current = selectionReferencesSignature;
   }, [selectionReferencesSignature, dispatch]);
-  const selectedFragments = useMemo(() => [
+  const selectedFragments = useMemo(() => mergeSelectedTextFragments([
     ...sendAttachmentMeta.flatMap((attachment) => {
       const fragment = selectedTextFragmentFromAttachment(attachment);
       return fragment ? [fragment] : [];
     }),
     ...selectedText.fragments,
-  ], [sendAttachmentMeta, selectedText.fragments]);
+  ], selectedText.fragments), [sendAttachmentMeta, selectedText.fragments]);
   const visibleAttachments = attachments.filter(attachment => {
     if (attachment.type === "selection") return false;
     if (attachment.type !== "skill") return true;
@@ -518,19 +503,28 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
       }),
     });
   };
+  // 批注编辑器确认后会卸载并把焦点落到 body：等这一帧提交完再把光标交还输入框。
+  const focusComposerAfterAnnotation = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      textareaRef.current?.focus({ preventScroll: true });
+    });
+  }, []);
   const combinedSendReferences = useMemo(
-    () => [...sendReferences, ...selectedText.references],
+    () => mergeSelectionItems([...sendReferences, ...selectedText.references], selectedText.references),
     [selectedText.references, sendReferences],
   );
   useEffect(() => { dispatch({type:"SET_COMPOSER_REFERENCES",references:[...forcedSkills.map(skill => ({type:"skill",id:skill.id})),...combinedSendReferences]}); }, [dispatch,forcedSkills,combinedSendReferences]);
   const combinedSendAttachmentMeta = useMemo(
-    () => [
+    () => mergeSelectionItems([
       ...sendAttachmentMeta,
       ...selectedText.attachments.map((attachment) => ({
         ...attachment,
         size: attachment.size ?? 0,
       })),
-    ],
+    ], selectedText.attachments.map((attachment) => ({
+      ...attachment,
+      size: attachment.size ?? 0,
+    }))),
     [selectedText.attachments, sendAttachmentMeta],
   );
   const selectionActions = useDesktopSelectionActions({
@@ -554,6 +548,7 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     slashItems,
     slashDismissed,
     slashPaletteRef,
+    slashPopoverMaxHeight,
     slashPopoverWidth,
     slashSkillError,
     slashSkillStatus,
@@ -563,7 +558,8 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     commandOverlayOpen: isAnyOverlayOpen,
     composerPillRef,
     composerRef,
-    inputValue,
+    composerStackRef,
+    inputValue: literalDraft ? "" : inputValue,
     isAwaitingActive,
     isFrontendActive,
     isVoiceMode,
@@ -596,9 +592,7 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
       updateSkillReferences((current) => {
         const lockedKeys = forcedSkills.map(item => item.id);
         if (packageChoice) return setPackageSelection(current, packageChoice.members, true, lockedKeys, packageChoice.pkg.id);
-        const manual = current.filter(item => !lockedKeys.some(key => skillIdentity(key) === skillIdentity(item.id)));
-        const selected = manual.length === 1 && !manual[0].selectedViaPackageId && skillIdentity(manual[0].id) === identity;
-        return setPackageSelection(current, [skill], !selected, lockedKeys);
+        return toggleSkillSelection(current, skill, lockedKeys);
       });
       if (trimSlash) {
         setInputValue((current) => current.slice(0, filterStartIndex - 1));
@@ -624,27 +618,6 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     if (!interactionConfig.attachment.skills || chatTransitionBlocking) return;
     updateSkillReferences(current => setPackageSelection(current, members, selected, forcedSkills.map(skill => skill.id), packageId));
   }, [interactionConfig.attachment.skills, isMainChatRunning, chatTransitionBlocking, forcedSkills]);
-
-  const removeSelectedSkill = useCallback((skillId: string) => {
-    const identity = String(skillId || "")
-      .trim()
-      .toLowerCase();
-    updateSkillReferences((current) =>
-      current.filter((item) => item.id.trim().toLowerCase() !== identity),
-    );
-  }, []);
-
-  const openSkillViewer = useCallback(
-    (skill: ComposerRequiredSkill) => {
-      openTarget({
-        version: 1,
-        kind: "skill",
-        id: skill.id,
-        label: skill.label,
-      });
-    },
-    [openTarget],
-  );
 
   const toggleVoiceMode = useCallback(() => {
     if (!voiceModeAvailable || (!isVoiceMode && (isMainChatRunning || isFrontendActive))) {
@@ -697,19 +670,39 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     speechListening,
     speechState,
     speechStatus,
+    startSpeechInput,
     toggleSpeechInput,
     stopSpeechInput,
+    cancelSpeechInput,
   } = useSpeechInput({
+    enabled: dictationEnabled,
+    blocked: isVoiceMode || isFrontendActive || inputDisabled,
+    scope: JSON.stringify([currentAgentKey, state.chatId]),
     inputValue,
     setInputValue,
     setSlashDismissed,
     updateMentionSuggestions,
   });
 
+  // 输入框长按说话：只负责开启/结束这一次听写，识别文本仍写回输入框。
+  const holdSpeakActiveRef = useRef(false);
+  const handleHoldSpeakStart = useCallback(() => {
+    if (speechListening) return;
+    holdSpeakActiveRef.current = true;
+    startSpeechInput();
+  }, [speechListening, startSpeechInput]);
+  const handleHoldSpeakEnd = useCallback(() => {
+    if (!holdSpeakActiveRef.current) return;
+    holdSpeakActiveRef.current = false;
+    stopSpeechInput();
+  }, [stopSpeechInput]);
+  const holdToSpeak =
+    dictationEnabled && speechSupported && !isVoiceMode && !isFrontendActive && !inputDisabled;
+
   function resolveHasCompactUsage(events: typeof state.events): boolean {
     for (let i = events.length - 1; i >= 0; i -= 1) {
       const event = events[i] as Record<string, unknown>;
-      if (event.type !== "context.compact.complete") continue;
+      if (event.type !== "compact.complete") continue;
       return Boolean(event.compactionUsage);
     }
     return false;
@@ -869,18 +862,25 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     stateRef,
     querySessionsRef,
     activeQuerySessionRequestIdRef,
-    stopSpeechInput,
+    stopSpeechInput: cancelSpeechInput,
     textareaRef,
     updateMentionSuggestions,
     onRecordMessage: recordSentMessage,
   });
 
+  const submitDraft = useCallback((directSteer: boolean) => {
+    if (directSteer && resolveMainChatRuntime(stateRef, activeQuerySessionRequestIdRef, querySessionsRef).running) {
+      handleSubmitQueuedSteer();
+      return;
+    }
+    handleSendImmediately();
+  }, [activeQuerySessionRequestIdRef, handleSendImmediately, handleSubmitQueuedSteer, querySessionsRef, stateRef]);
+
   const handleSend = useCallback((directSteer = false) => {
     if (chatTransitionBlocking || nativeShare.busy || nativeShare.blocked) return;
     if (hasInvalidSelectedSkills) { void message.error(t("packageComposer.invalidSelection")); return; }
     if (!hasStagedAttachments && !nativeShare.pending) {
-      if (directSteer) handleSubmitQueuedSteer();
-      else handleSendImmediately();
+      submitDraft(directSteer);
       return;
     }
     if (deferredSendRequestedRef.current) return;
@@ -895,7 +895,7 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
       if (confirmed) setDeferredSendReady(true);
       else deferredSendRequestedRef.current = false;
     })();
-  }, [chatTransitionBlocking, handleSendImmediately, handleSubmitQueuedSteer, hasStagedAttachments, uploadStagedAttachments, hasInvalidSelectedSkills, message, t, nativeShare]);
+  }, [chatTransitionBlocking, submitDraft, hasStagedAttachments, uploadStagedAttachments, hasInvalidSelectedSkills, message, t, nativeShare]);
 
   useEffect(() => {
     if (
@@ -907,9 +907,8 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     deferredSendRequestedRef.current = false;
     setDeferredSendReady(false);
     if (chatTransitionBlocking || hasInvalidSelectedSkills) return;
-    if (deferredDirectSteerRef.current) handleSubmitQueuedSteer();
-    else handleSendImmediately();
-  }, [chatTransitionBlocking, handleSendImmediately, handleSubmitQueuedSteer, hasStagedAttachments, hasUploadingAttachments, hasInvalidSelectedSkills, deferredSendReady]);
+    submitDraft(deferredDirectSteerRef.current);
+  }, [chatTransitionBlocking, submitDraft, hasStagedAttachments, hasUploadingAttachments, hasInvalidSelectedSkills, deferredSendReady]);
 
   const handleSelectSlashItem = useCallback(
     (item: SlashPaletteItem) => {
@@ -926,15 +925,16 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     Boolean(state.currentChatActiveRun?.runId) &&
     state.currentChatActiveRun?.chatId === state.chatId;
 
-  const handleAccessLevelChange = useRuntimeAccessLevel({
-    accessScopeKey: JSON.stringify([Boolean(state.chatId), composerAccessKey(accessTarget)]),
+  const { change: handleAccessLevelChange, pending: accessPending } = useRuntimeAccessLevel({
+    scope: accessScope,
+    chatId: state.chatId,
     accessLevel,
     activeRunId,
     activeRunOwner,
     isRunActive:
       isMainChatRunning || isAwaitingActive || isCurrentChatActiveRun,
     setAccessLevel,
-    restoreAccessLevel: () => setAccessLevel(accessOverride),
+    onConfirmed: snapshot => dispatch({ type: "SYNC_COMPOSER_ACCESS_LEVEL", scope: accessScope, chatId: state.chatId, snapshot }),
     messageApi: message,
     t,
   });
@@ -956,17 +956,17 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
   const shouldShowSteerBar =
     !isFrontendActive && !isAwaitingActive && hasPendingSteers;
   const showSpeechHint =
-    voiceEnabled &&
+    dictationEnabled &&
     !isVoiceMode &&
-    (!speechSupported ||
-      speechState === "error" ||
-      speechState === "unsupported");
+    speechSupported &&
+    (speechState === "error" || speechState === "fallback");
   // 运行中的发送按钮（引导当前 Run）只在输入区确实有可引导文本或有效引用时出现。
   const hasSteerableContent = hasSendableContent(inputValue, combinedSendReferences, true);
   const sendDisabled =
     nativeShare.busy || nativeShare.blocked ||
     hasInvalidSelectedSkills ||
     chatTransitionBlocking ||
+    (includesUrlReference && Boolean(state.chatId || isMainChatRunning || !inputValue.trim())) ||
     // Only a BOT Chat accepts a new message while a question or tool waits.
     (!usesMailboxSend(currentWorker?.type === "agent" ? currentWorker.raw?.mode : undefined) && (isFrontendActive || isAwaitingActive)) ||
     hasUploadingAttachments ||
@@ -979,17 +979,20 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     submit: handleSend, interrupt: interruptCurrentRun });
 
   const handleKeyDown = useComposerKeyboard({
-    onSubmitQueuedSteer: isMainChatRunning && !isFrontendActive && !chatTransitionBlocking ? () => handleSend(true) : undefined,
+    // Desktop stages the draft, while the mobile hardware shortcut submits it immediately.
+    onSubmitQueuedSteer: isMainChatRunning && !isFrontendActive && !chatTransitionBlocking
+      ? () => handleSend(touchComposer)
+      : undefined,
     closeMention,
     dispatch,
     onSelectSlashItem: handleSelectSlashItem,
-    handleSend,
+    handleSend: () => handleSend(true),
     onTogglePlanningMode: togglePlanningMode,
     canUsePlanningMode: planningModeAvailable,
     isComposingRef,
     isVoiceMode,
     mentionActiveIndex: state.mentionActiveIndex,
-    mentionOpen: state.mentionOpen,
+    mentionOpen: !literalDraft && state.mentionOpen,
     mentionSuggestionsLength: state.mentionSuggestions.length,
     selectMentionByIndex,
     selectSlashItem,
@@ -1011,9 +1014,18 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
     setInputValue,
     stageReviewAttachment,
     setSlashDismissed,
-    stopSpeechInput,
+    stopSpeechInput: cancelSpeechInput,
     textareaRef,
   });
+
+  const canTakePhoto = fileDropAllowed && !isMainChatRunning && !isEmbedMode() &&
+    typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function";
+  const cameraScope = JSON.stringify([currentAgentKey, state.chatId, attachmentResetVersion]);
+  const [openCameraScope, setOpenCameraScope] = useState<string | null>(null);
+  const closeCamera = useCallback(() => setOpenCameraScope(null), []);
+  useEffect(() => {
+    if (!canTakePhoto || openCameraScope !== cameraScope) closeCamera();
+  }, [canTakePhoto, cameraScope, closeCamera, openCameraScope]);
 
   const composerContextValue = useMemo<ComposerContextValue>(
     () => ({
@@ -1051,7 +1063,7 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
 
   const withSelectionSurfaces = (content: React.ReactNode) => (
     <>
-      <SelectionAnnotations fragments={selectedFragments} onAnnotationChange={updateSelectedAnnotation} onRemove={removeSelectedFragment} />
+      <SelectionAnnotations fragments={selectedFragments} onAnnotationChange={updateSelectedAnnotation} onRemove={removeSelectedFragment} onCommit={focusComposerAfterAnnotation} />
       <BrowserSelectionToolbar
         enabled={!isDesktopAppMode() && !conversationBlocking}
         scopeElement={selectionScope}
@@ -1116,6 +1128,13 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
 
   return withSelectionSurfaces(
     <ComposerProvider value={composerContextValue}>
+      {canTakePhoto && openCameraScope === cameraScope && (
+        <ComposerCamera
+          mobile={touchComposer || (navigator.maxTouchPoints > 0 && window.matchMedia?.("(pointer: coarse)").matches)}
+          onClose={closeCamera}
+          onAddPhoto={(file) => stageFiles([file])}
+        />
+      )}
       <div
         ref={composerRef}
         className={`${COMPOSER_AREA_CLASS} ${isFrontendActive ? COMPOSER_AREA_FRONTEND_CLASS : ""}`}
@@ -1129,7 +1148,7 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
           hidden
           onChange={handleFileSelection}
         />
-        {state.mentionOpen && <MentionSuggest />}
+        {!literalDraft && state.mentionOpen && <MentionSuggest />}
         {shouldShowSteerBar && (
           <SteerBar
             pendingSteers={
@@ -1152,6 +1171,7 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
                 content: (
                   <SlashPaletteContent
                     slashPaletteRef={slashPaletteRef}
+                    maxHeight={slashPopoverMaxHeight}
                     slashCommands={slashCommands}
                     slashSkills={slashSkills}
                     slashSkillStatus={slashSkillStatus}
@@ -1171,7 +1191,7 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
               },
             ]}
           >
-            <div className={COMPOSER_STACK_CLASS}>
+            <div ref={composerStackRef} className={COMPOSER_STACK_CLASS}>
               {enableNewChatContext && isBlankConversation && !conversationBlocking && !isFrontendActive && (
                 <ComposerContextBar
                   agents={state.agents}
@@ -1183,11 +1203,11 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
                   isKbase={currentWorkerMode === "KBASE"}
                   disabled={chatTransitionBlocking || isVoiceMode}
                   onSelectAgent={(agentKey) => {
-                    window.dispatchEvent(new CustomEvent("agent:select-worker", {
+                    window.dispatchEvent(new CustomEvent("agent:start-new-conversation", {
                       detail: {
-                        workerKey: `agent:${agentKey}`,
+                        agentKey,
+                        preserveWorkerContext: true,
                         focusComposerOnComplete: true,
-                        preferNewChat: true,
                       },
                     }));
                   }}
@@ -1261,13 +1281,14 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
                     setInputValue(next);
                     setSlashDismissed(false);
                     if (
+                      literalDraft ||
                       slashItems.length > 0 ||
                       next.startsWith("/") ||
                       next.startsWith("#")
                     ) {
                       closeMention();
                     }
-                    if (!next.startsWith("/") && !next.startsWith("#")) {
+                    if (!literalDraft && !next.startsWith("/") && !next.startsWith("#")) {
                       updateMentionSuggestions(next);
                     }
                   }}
@@ -1280,11 +1301,16 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
                     isComposingRef.current = false;
                   }}
                   textareaRef={textareaRef}
+                  holdToSpeak={holdToSpeak}
+                  onHoldSpeakStart={handleHoldSpeakStart}
+                  onHoldSpeakEnd={handleHoldSpeakEnd}
                 />
                 <ComposerActions
                   interactionConfig={interactionConfig}
                   accessLevel={accessLevel}
                   defaultAccessLevel={defaultAccessLevel}
+                  accessPending={accessPending}
+                  accessDisabled={(isMainChatRunning || isAwaitingActive || isCurrentChatActiveRun) && (!activeRunId || !activeRunOwner || !state.chatId)}
                   isFrontendActive={isFrontendActive}
                   isVoiceMode={isVoiceMode}
                   isStreaming={isMainChatRunning}
@@ -1310,7 +1336,7 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
                   editingMode={editingMode}
                   canUseEditingMode={editingModeAvailable}
                   currentChatId={state.chatId}
-                  voiceEnabled={voiceEnabled}
+                  dictationEnabled={dictationEnabled}
                   hasUploadingAttachments={hasUploadingAttachments}
                   speechListening={speechListening}
                   speechSupported={speechSupported}
@@ -1322,12 +1348,12 @@ export const ComposerArea: React.FC<ComposerAreaProps> = ({
                   onTogglePlanningMode={togglePlanningMode}
                   onEditingModeChange={handleEditingModeChange}
                   onAddReference={addContextReference}
+                  onOpenCamera={canTakePhoto ? () => setOpenCameraScope(cameraScope) : undefined}
                   currentAgentKey={currentAgentKey}
                   isMainChatRunning={isMainChatRunning}
                   referenceSelectionDisabled={referenceSelectionDisabled}
                   kbaseCatalog={kbaseMenuAvailable ? kbaseCatalog : undefined} selectedKbases={kbaseSelection} onSelectKbases={updateKbaseReferences}
                   selectedSkillIds={effectiveSkills.map((skill) => skill.id)}
-                  selectedPackageId={effectiveManualSkills.find(skill => skill.selectedViaPackageId)?.selectedViaPackageId}
                   onSelectSkill={handleSelectMenuSkill}
                   onSelectSkills={handleSelectPackageSkills}
                   lockedSkillIds={forcedSkills.map(skill => skill.id)}

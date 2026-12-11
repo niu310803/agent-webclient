@@ -1,5 +1,6 @@
 import type { AgentEvent } from "@/shared/contracts/agentEvents";
 import { dataEndpoints } from "@/shared/data/api/endpoints";
+import { decodePlatformAgentEvent } from "./platformFrameCodec";
 
 const mockEnsureStandaloneWsClient = jest.fn();
 
@@ -12,6 +13,29 @@ const event = (value: Partial<AgentEvent>): AgentEvent => value as AgentEvent;
 describe("PlatformRunTransport", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it.each(["query", "attach"])("settles %s identity on the receipt before any event", async kind => {
+    let options!: import("./platformFrameClient").PlatformStreamOptions;
+    const client = { stream: (input: typeof options) => {
+      options = input;
+      return { requestId: input.requestId, abort: jest.fn(), observationRequested: Promise.resolve(true) };
+    }};
+    const { PlatformRunTransport } = await import("./platformRunTransport");
+    const transport = new PlatformRunTransport(async () => client as any);
+    const input = { requestId: "query-id", chatId: "chat", runId: "run", message: "hello",
+      owner: { kind: "agent" as const, agentKey: "agent" }, lastSeq: 3, onEvent: jest.fn() };
+    const execution = kind === "query" ? transport.startQuery(input) : transport.subscribe(input);
+    const accepted = jest.fn();
+    void execution.identity.then(accepted);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(accepted).not.toHaveBeenCalled();
+    options.onObserving?.({ chatId: "chat", runId: "run", streamId: "s1" });
+    await expect(execution.identity).resolves.toMatchObject({ chatId: "chat", runId: "run", requestId: "query-id" });
+    expect(input.onEvent).not.toHaveBeenCalled();
+    options.onDone?.("done", 6);
+    await expect(execution.completion).resolves.toEqual({ reason: "done", lastSeq: 6 });
   });
 
   it("buffers pre-identity events and flushes them after canonical Run identity is known", async () => {
@@ -160,6 +184,7 @@ describe("PlatformRunTransport", () => {
     });
     await transport.updateAccessLevel({
       requestId: "req-access",
+      chatId: "chat-1",
       runId: "run-team-1",
       owner,
     accessLevel: "auto_approve"
@@ -210,6 +235,7 @@ describe("PlatformRunTransport", () => {
         type: dataEndpoints.accessLevelUpdate.path,
         payload: {
           requestId: "req-access",
+          chatId: "chat-1",
           runId: "run-team-1",
         agentKey: "team-1",
         accessLevel: "auto_approve"
@@ -290,6 +316,42 @@ describe("PlatformRunTransport", () => {
     expect(abort).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalled();
   });
+
+  it.each(["tool.wait", "tool.wait.update"])(
+    "delivers an attach snapshot from %s without moving the resume cursor",
+    async (type) => {
+      const onEvent = jest.fn();
+      const stream = jest.fn((options) => ({ requestId: "stream-1", abort: jest.fn() }));
+      const { PlatformRunTransport } = await import("./platformRunTransport");
+      const transport = new PlatformRunTransport(async () => ({ stream }) as any);
+      const execution = transport.subscribe({
+        chatId: "chat-1",
+        runId: "run-1",
+        owner: { kind: "agent", agentKey: "agent-1" },
+        lastSeq: 7,
+        onEvent,
+      });
+      await execution.identity;
+
+      const { onEvent: deliver, onDone } = stream.mock.calls[0][0];
+      const snapshot = decodePlatformAgentEvent({
+        type,
+        payload: {
+          seq: 0,
+          timestamp: 1710000000000,
+          runId: "run-1",
+          toolId: "wait-1",
+          attachSnapshot: true,
+        },
+      });
+      expect(snapshot).toMatchObject({ type: "tool.wait", seq: 0, attachSnapshot: true });
+      deliver(snapshot);
+      expect(onEvent).toHaveBeenCalledWith(snapshot);
+
+      onDone("done", 0);
+      await expect(execution.completion).resolves.toMatchObject({ reason: "done", lastSeq: 7 });
+    },
+  );
 
   it("releases the old observer while inactive and requires a fresh recovery attach", async () => {
     const streamOptions: any[] = [];

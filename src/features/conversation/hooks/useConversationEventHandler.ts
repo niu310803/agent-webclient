@@ -349,7 +349,6 @@ export function useConversationEventHandler(): {
         eventIdentity: {  agentKey: event.agentKey },
         fallbackOwner: toRunOwner(resolveSelectedWorkerContext(state)),
       });
-      const isTeamEventOwner = false;
 
       const incomingAccessLevel = readRunAccessLevelEvent(event);
       const permissionRunId = toText(mainRuntime.session?.runId) ||
@@ -362,7 +361,7 @@ export function useConversationEventHandler(): {
           dispatch({
             type: "SYNC_COMPOSER_ACCESS_LEVEL",
             chatId: eventChatId,
-            value: nextAccessLevel.accessLevel,
+            snapshot: nextAccessLevel,
           });
           const activeRun = state.currentChatActiveRun;
           if (toText(activeRun?.runId) === nextAccessLevel.runId && activeRun?.chatId === eventChatId) {
@@ -375,7 +374,7 @@ export function useConversationEventHandler(): {
       }
 
       const runAgentBinding = readRunAgentKeyFromEvent(event);
-      if (runAgentBinding && !isTeamEventOwner) {
+      if (runAgentBinding) {
         const previousAgentKey = state.runAgentById.get(runAgentBinding.runId);
         if (previousAgentKey && previousAgentKey !== runAgentBinding.agentKey) {
           dispatch({
@@ -401,13 +400,13 @@ export function useConversationEventHandler(): {
         }
       }
 
-      if (type === "context.compact.complete") {
-        const tokens = Number(event.postCompactEstimatedTokens);
+      if (type === "compact.complete") {
+        const tokens = event.currentTokens;
         const previous = state.usageSnapshot;
         const sameRun = !event.runId || !previous?.runId || event.runId === previous.runId || event.scope === "history";
         const duplicate = state.events.some((old) => old.type === type && old.compactId && old.compactId === event.compactId);
         const newerUsage = Number(previous?.timestamp || 0) > Number(event.timestamp || 0);
-        if (Number.isFinite(tokens) && tokens >= 0 && sameRun && !duplicate && !newerUsage) {
+        if (typeof tokens === "number" && Number.isFinite(tokens) && tokens >= 0 && sameRun && !duplicate && !newerUsage) {
           dispatch({
             type: "SET_USAGE_SNAPSHOT",
             snapshot: {
@@ -499,14 +498,14 @@ export function useConversationEventHandler(): {
         const text = readRequestQueryText(event);
         if (event.chatId)
           dispatch({ type: "SET_CHAT_ID", chatId: event.chatId });
-        if (!isTeamEventOwner && event.agentKey && event.chatId) {
+        if (event.agentKey && event.chatId) {
           dispatch({
             type: "SET_CHAT_AGENT_BY_ID",
             chatId: event.chatId,
             agentKey: String(event.agentKey),
           });
         }
-        if (!isTeamEventOwner && event.agentKey) {
+        if (event.agentKey) {
           dispatch({
             type: "SET_WORKER_PRIORITY_KEY",
             workerKey: `agent:${String(event.agentKey)}`,
@@ -565,7 +564,7 @@ export function useConversationEventHandler(): {
         if (runStartChatId && toText(state.chatId) !== runStartChatId) {
           dispatch({ type: "SET_CHAT_ID", chatId: runStartChatId });
         }
-        if (!isTeamEventOwner && event.agentKey && runStartChatId) {
+        if (event.agentKey && runStartChatId) {
           dispatch({
             type: "SET_CHAT_AGENT_BY_ID",
             chatId: runStartChatId,
@@ -598,7 +597,7 @@ export function useConversationEventHandler(): {
             },
           });
         }
-        if (!isTeamEventOwner && event.agentKey) {
+        if (event.agentKey) {
           dispatch({
             type: "SET_WORKER_PRIORITY_KEY",
             workerKey: `agent:${String(event.agentKey)}`,

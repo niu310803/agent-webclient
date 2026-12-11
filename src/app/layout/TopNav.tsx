@@ -27,7 +27,8 @@ import { useI18n } from "@/shared/i18n";
 import { MaterialIcon } from "@/shared/ui/MaterialIcon";
 import { UiButton } from "@/shared/ui/UiButton";
 import { TimelineTextSearchControl } from "@/features/timeline/components/TimelineTextSearchControl";
-import { Divider, Popover } from "antd";
+import { useTimelineTextSearch } from "@/features/timeline/components/TimelineTextSearchProvider";
+import { Divider } from "antd";
 import { useSettingsOverlayState } from "@/features/settings/components/SettingsOverlayProvider";
 import { useMemoryOverlayState } from "@/features/memory/components/MemoryOverlayProvider";
 import { useCommandOverlayOpen } from "@/features/command-center/components/CommandOverlayProvider";
@@ -37,7 +38,6 @@ import { useTerminalAgentStatuses } from "@/features/terminal/hooks/useActiveTer
 import { resolveMainChatRuntime } from "@/features/runs/lib/runRuntimeState";
 import { useOpenTarget } from "@/features/surfaces/hooks/useOpenTarget";
 import { isDesktopAppMode } from "@/shared/utils/routing";
-import { buildClientLayoutHref } from "@/shared/utils/mobileRoutes";
 import { supportsPrimaryChat } from "@/features/chats/lib/primaryChatIntent";
 const presentationClasses = bindCssModuleClasses({ ...appPresentation, ...sharedPresentation });
 
@@ -171,7 +171,6 @@ export const TopNav: React.FC<{ surface?: "root" | "agent"; mobile?: boolean; on
   const appContext = useOptionalAppContext();
   const { t } = useI18n();
   const openTarget = useOpenTarget();
-  const [toolsOpen, setToolsOpen] = React.useState(false);
   const { isAnyOverlayOpen } = useSettingsOverlayState();
   const { isMemoryOpen } = useMemoryOverlayState();
   const isCommandOverlayOpen = useCommandOverlayOpen();
@@ -210,6 +209,18 @@ export const TopNav: React.FC<{ surface?: "root" | "agent"; mobile?: boolean; on
     : undefined;
   const isCurrentWorkerTerminalActive = Boolean(currentWorkerTerminalStatus);
   const isCurrentWorkerTerminalBusy = currentWorkerTerminalStatus === "busy";
+  // 手机端顶栏只留新对话与右侧栏两个动作；时间线搜索改由 ⌘F / Ctrl+F 打开。
+  const textSearch = useTimelineTextSearch();
+  const canSearchTimeline = Boolean(textSearch && textSearch.searchableNodeIds.size > 0);
+  // 搜索浮层铺满并盖在顶栏上，不压住正文。
+  const mobileSearchOpen = Boolean(mobile && canSearchTimeline && textSearch?.open);
+  // 「开始新对话」是已有对话里的另起一个入口：当前没有对话时不展示。
+  const showNewConversationAction = Boolean(
+    state.chatId &&
+      currentWorker?.raw &&
+      !supportsPrimaryChat(String(currentWorker.raw.mode || "")),
+  );
+  // 手机端左侧槽位固定放打开导航，用量入口随标题卡片一起出现在中间。
   const isMacPlatform = React.useMemo(
     () =>
       typeof navigator !== "undefined" &&
@@ -302,6 +313,14 @@ export const TopNav: React.FC<{ surface?: "root" | "agent"; mobile?: boolean; on
     mobile,
   ]);
 
+  // 浮层不再随菜单关闭，切换对话时由顶栏收起，避免把上一条对话的关键词带到新对话。
+  const searchChatIdRef = React.useRef(state.chatId);
+  React.useEffect(() => {
+    if (!mobile || searchChatIdRef.current === state.chatId) return;
+    searchChatIdRef.current = state.chatId;
+    textSearch?.closeSearch();
+  }, [mobile, state.chatId, textSearch]);
+
   const toggleRightSidebar = (tab: RightSidebarTabKey) => {
     if (surface !== "root") {
       if (!state.chatId) return;
@@ -322,6 +341,38 @@ export const TopNav: React.FC<{ surface?: "root" | "agent"; mobile?: boolean; on
       type: "OPEN_RIGHT_SIDEBAR",
       tab,
     });
+  };
+  const handleOpenProject = () => openTarget({
+    version: 1,
+    kind: "project",
+    agentKey: currentWorker?.sourceId,
+    chatId: state.chatId || undefined,
+  });
+  const handleToggleTerminal = () => {
+    if (surface === "root") {
+      dispatch({ type: "SET_TERMINAL_DOCK_OPEN", open: !ui.terminalDockOpen });
+      return;
+    }
+    if (!currentWorker) return;
+    openTarget({
+      version: 1,
+      kind: "terminal",
+      agentKey: currentWorker.sourceId,
+      terminalKey: "main",
+    });
+  };
+  const handleOpenMobileSidebar = () => {
+    if (state.rightSidebarOpen) dispatch({ type: "CLOSE_RIGHT_SIDEBAR" });
+    else toggleRightSidebar("overview");
+  };
+  const handleStartNewConversation = () => {
+    window.dispatchEvent(new CustomEvent("agent:start-new-conversation", {
+      detail: {
+        ...(currentWorker ? { agentKey: currentWorker.sourceId } : {}),
+        preserveWorkerContext: true,
+        focusComposerOnComplete: false,
+      },
+    }));
   };
   const debugButton = debugPanelEnabled ? (
     <UiButton
@@ -353,18 +404,14 @@ export const TopNav: React.FC<{ surface?: "root" | "agent"; mobile?: boolean; on
     : statusLabel;
   const sidebarButton = (
     <UiButton
-      className={mobile ? "mobile-header-action" : TOP_NAV_ICON_BUTTON_CLASS}
+      className={TOP_NAV_ICON_BUTTON_CLASS}
       size="sm"
       variant="ghost"
       iconOnly
-      aria-label={mobile ? t(state.rightSidebarOpen ? "mobile.closeContent" : "mobile.openContent") : t("copilot.panel.overview")}
-      title={mobile ? t(state.rightSidebarOpen ? "mobile.closeContent" : "mobile.openContent") : t("copilot.panel.overview")}
-      aria-expanded={mobile ? state.rightSidebarOpen : undefined}
-      active={surface === "root" && state.rightSidebarOpen && (mobile || state.rightSidebarOpenTab !== "debug")}
-      onClick={() => {
-        if (mobile && state.rightSidebarOpen) dispatch({ type: "CLOSE_RIGHT_SIDEBAR" });
-        else toggleRightSidebar("overview");
-      }}
+      aria-label={t("copilot.panel.overview")}
+      title={t("copilot.panel.overview")}
+      active={surface === "root" && state.rightSidebarOpen && state.rightSidebarOpenTab !== "debug"}
+      onClick={() => toggleRightSidebar("overview")}
     >
       <MaterialIcon name={surface === "root" ? "dock_to_right" : "open_in_new"}
         className="tw:text-[16px]" style={surface === "root" ? { transform: "scaleX(-1)" } : undefined} />
@@ -384,14 +431,7 @@ export const TopNav: React.FC<{ surface?: "root" | "agent"; mobile?: boolean; on
                 iconOnly
                 aria-label={t("topNav.project.open")}
                 title={t("topNav.project.open")}
-                onClick={() =>
-                  openTarget({
-                    version: 1,
-                    kind: "project",
-                    agentKey: currentWorker?.sourceId,
-                    chatId: state.chatId || undefined,
-                  })
-                }
+                onClick={handleOpenProject}
               >
                 <MaterialIcon name="folder_open" />
               </UiButton>
@@ -488,21 +528,7 @@ export const TopNav: React.FC<{ surface?: "root" | "agent"; mobile?: boolean; on
                     ? t("topNav.terminal.close")
                     : t("topNav.terminal.open")
                 }
-                onClick={() =>
-                  surface === "root"
-                    ? dispatch({
-                        type: "SET_TERMINAL_DOCK_OPEN",
-                        open: !ui.terminalDockOpen,
-                      })
-                    : currentWorker
-                      ? openTarget({
-                          version: 1,
-                          kind: "terminal",
-                          agentKey: currentWorker.sourceId,
-                          terminalKey: "main",
-                        })
-                      : undefined
-                }
+                onClick={handleToggleTerminal}
               >
                 <MaterialIcon name="terminal" />
                 {isCurrentWorkerTerminalActive ? (
@@ -520,18 +546,45 @@ export const TopNav: React.FC<{ surface?: "root" | "agent"; mobile?: boolean; on
                 ) : null}
               </UiButton>
             ) : null}
-            {!mobile && sidebarButton}
+            {sidebarButton}
           </div>
         );
+  // 手机端顶栏只留“开始新对话 + 右侧栏”两个入口，样式由
+  // `MobileLayout.module.css` 的 `.mobile-topbar-actions` 统一约束。
+  const mobileSidebarLabel = t(
+    state.rightSidebarOpen ? "mobile.closeContent" : "mobile.openContent",
+  );
+  const mobileSidebarButton = (
+    <UiButton
+      className="mobile-header-action"
+      variant="ghost"
+      size="sm"
+      iconOnly
+      aria-label={mobileSidebarLabel}
+      title={mobileSidebarLabel}
+      aria-expanded={state.rightSidebarOpen}
+      active={state.rightSidebarOpen}
+      onClick={handleOpenMobileSidebar}
+    >
+      <MaterialIcon name={surface === "root" ? "dock_to_right" : "open_in_new"}
+        className="tw:text-[16px]" style={surface === "root" ? { transform: "scaleX(-1)" } : undefined} />
+    </UiButton>
+  );
   return (
+    // 搜索浮层铺满顶栏时，顶栏内容整条让位（见 MobileLayout.module.css）：
+    // 它既不该从搜索条后面透出来，也不该再被点击或读出。
     <nav className={TOP_NAV_CLASS}
       data-desktop-sidebar-collapsed={desktopHeaderLayout.sidebarCollapsed ? "true" : undefined}
+      data-mobile-search-open={mobileSearchOpen ? "true" : undefined}
       style={desktopHeaderLayout.headerLeftInset ? { paddingLeft: desktopHeaderLayout.headerLeftInset } : undefined}>
       <div className={TOP_NAV_INNER_CLASS}>
         <div className={NAV_LEFT_CLASS}>
-          {mobile ? <UiButton className="mobile-header-action" variant="ghost" size="sm" iconOnly aria-label={t("mobile.openNavigation")} onClick={onOpenNavigation}>
-            <MaterialIcon name="dock_to_right" />
-          </UiButton> : state.chatId && <TimelineTextSearchControl appearance="input" />}
+          {mobile ? (
+            // 手机端左侧槽位只放打开导航；用量入口在标题卡片里。
+            <UiButton className="mobile-header-action" variant="ghost" size="sm" iconOnly aria-label={t("mobile.openNavigation")} onClick={onOpenNavigation}>
+              <MaterialIcon name="dock_to_right" />
+            </UiButton>
+          ) : state.chatId && <TimelineTextSearchControl appearance="input" />}
         </div>
 
         <div className={NAV_CENTER_CLASS}>
@@ -540,36 +593,54 @@ export const TopNav: React.FC<{ surface?: "root" | "agent"; mobile?: boolean; on
             <strong className={CURRENT_WORKER_NAME_CLASS}>
               {currentWorker?.displayName || t("topNav.noSelection")}
             </strong>
-            <span
-              className={resolveStatusPillClassName(statusClass)}
-              id="api-status"
-              title={statusTitle}
-              aria-label={statusTitle}
-            >
-              {statusLabel}
-            </span>
-            <UsageContextControl presentation={mobile ? "mobile" : undefined} />
+            {mobile ? (
+              // 手机端顶栏只保留状态圆点，状态文字仍在 title/aria-label 中保留。
+              <span
+                className={`mobile-status-dot ${statusClass}`}
+                id="api-status"
+                role="img"
+                title={statusTitle}
+                aria-label={statusTitle}
+              />
+            ) : (
+              <span
+                className={resolveStatusPillClassName(statusClass)}
+                id="api-status"
+                title={statusTitle}
+                aria-label={statusTitle}
+              >
+                {statusLabel}
+              </span>
+            )}
+            <UsageContextControl presentation={mobile ? "mobile" : "popover"} />
           </div>
           }
         </div>
 
-        {mobile ? <Popover open={toolsOpen} onOpenChange={setToolsOpen} trigger="click" placement="bottomRight" content={<div className="mobile-topbar-tools"
-          onClick={event => { if ((event.target as HTMLElement).closest("button")) setToolsOpen(false); }}>
-          {currentWorker?.raw && !supportsPrimaryChat(String(currentWorker.raw.mode || "")) && <UiButton variant="ghost" size="sm" iconOnly aria-label={t("topNav.newConversation")}
-          onClick={() => window.dispatchEvent(new CustomEvent("agent:start-new-conversation", {
-            detail: { ...(currentWorker ? { agentKey: currentWorker.sourceId } : {}), preserveWorkerContext: true, focusComposerOnComplete: false },
-          }))}><MaterialIcon name="edit_square" /></UiButton>}
-          <TimelineTextSearchControl buttonClassName={TOP_NAV_ICON_BUTTON_CLASS} />
-          {tools}
-          <UiButton variant="ghost" size="sm"
-            onClick={() => window.location.assign(buildClientLayoutHref("/", window.location.search, state.chatId))}>
-            {t("mobile.desktop")}
-          </UiButton>
-        </div>}>
-          <UiButton className="mobile-header-action" variant="ghost" size="sm" iconOnly aria-label={t("leftSidebar.moreActions")}><MaterialIcon name="more_horiz" /></UiButton>
-        </Popover> : tools}
-        {mobile && sidebarButton}
+        {mobile ? (
+          <div className="mobile-topbar-actions">
+            {showNewConversationAction ? (
+              <UiButton className="mobile-header-action" variant="ghost" size="sm" iconOnly
+                aria-label={t("topNav.newConversation")} title={t("topNav.newConversation")}
+                onClick={handleStartNewConversation}>
+                <MaterialIcon name="edit_square" />
+              </UiButton>
+            ) : null}
+            {mobileSidebarButton}
+          </div>
+        ) : tools}
       </div>
+      {mobile && mobileSearchOpen ? (
+        // 搜索浮层是顶栏的兄弟节点：绝对定位在顶栏盒子内，整宽盖住顶栏，
+        // 底边止于顶栏下沿，`.conversation-stage` 不被遮挡。
+        <div
+          className="mobile-topbar-search"
+          role="search"
+          aria-label={t("timeline.textSearch.open")}
+        >
+          <TimelineTextSearchControl />
+        </div>
+      ) : null}
     </nav>
   );
 };

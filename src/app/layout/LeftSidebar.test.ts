@@ -17,8 +17,10 @@ import type { AppState } from "@/app/state/AppContext";
 import type { Chat } from "@/features/chats/lib/chatState";
 import type { WorkerRow } from "@/features/workers/lib/workerState";
 import { I18nProvider } from "@/shared/i18n";
+import { ClientNavigationContext } from "@/shared/ui/ClientNavigationContext";
 
 const antdButtonProps: Array<Record<string, unknown>> = [];
+const antdDrawerProps: Array<Record<string, unknown>> = [];
 const antdCollapseProps: Array<Record<string, unknown>> = [];
 const uiButtonProps: Array<Record<string, unknown> & { text: string }> = [];
 const dropdownMenuProps: Array<Record<string, unknown>> = [];
@@ -217,6 +219,11 @@ jest.mock("antd", () => {
   Modal.confirm = (...args: unknown[]) => mockModalConfirm(...args);
   Modal.useModal = () => [{ confirm: jest.fn() }, null];
 
+  const Drawer = ({ open, children, ...props }: any) => {
+    antdDrawerProps.push(props);
+    return open ? React.createElement("div", { className: "mock-drawer" }, children) : null;
+  };
+
   const Popover = ({ children, content, classNames }: any) =>
     React.createElement(
       "div",
@@ -236,6 +243,7 @@ jest.mock("antd", () => {
     Badge,
     Checkbox,
     Collapse,
+    Drawer,
     Dropdown,
     Flex,
     Input,
@@ -539,6 +547,7 @@ describe("LeftSidebar", () => {
   beforeEach(() => {
     antdButtonProps.length = 0;
     antdCollapseProps.length = 0;
+    antdDrawerProps.length = 0;
     uiButtonProps.length = 0;
     dropdownMenuProps.length = 0;
     selectProjectFolder.mockReset();
@@ -642,6 +651,59 @@ describe("LeftSidebar", () => {
     expect(html).toMatch(
       /class="[^\"]*\bui-icon-hover-24-target\b[^\"]*" data-material-icon="settings"/,
     );
+  });
+
+  it("opens the settings menu as a bottom sheet on mobile", () => {
+    globalWithStorage.__AGENT_WEBCLIENT_RUNTIME_CONFIG__ = {
+      SETTINGS_MENU_ENABLED: "true"
+    };
+
+    const html = renderSidebar(true);
+
+    expect(html).toContain('aria-haspopup="dialog"');
+    const sheet = antdDrawerProps.find((props) =>
+      String(props.rootClassName).includes("worker-settings-sheet"));
+    expect(sheet?.placement).toBe("bottom");
+    expect(sheet?.height).toBe("auto");
+    // 面板没有标题栏：关闭靠遮罩、Esc 和下拉手势。
+    expect(sheet?.closable).toBe(false);
+    expect(sheet?.title).toBeUndefined();
+  });
+
+  it("records a page opened from the settings menu before navigating", () => {
+    globalWithStorage.__AGENT_WEBCLIENT_RUNTIME_CONFIG__ = {
+      SETTINGS_MENU_ENABLED: "true"
+    };
+    const order: string[] = [];
+    const navigatePage = jest.fn(() => {
+      order.push("navigate");
+    });
+    const onSettingsPageOpen = jest.fn(() => {
+      order.push("mark");
+    });
+
+    renderToStaticMarkup(
+      React.createElement(
+        I18nProvider,
+        { locale: "zh-CN", fallbackLocale: "zh-CN", persistLocale: false },
+        React.createElement(
+          ClientNavigationContext.Provider,
+          { value: navigatePage },
+          React.createElement(LeftSidebar, { onSettingsPageOpen }),
+        ),
+      ),
+    );
+
+    const agentsButton = uiButtonProps.find((props) =>
+      props.text.includes("智能体"),
+    );
+    expect(agentsButton).toBeTruthy();
+    (agentsButton?.onClick as () => void)();
+
+    // 先记下来源页面，再跳转；壳层据此在页面抽屉关闭后恢复设置菜单。
+    expect(order).toEqual(["mark", "navigate"]);
+    expect(navigatePage).toHaveBeenCalledWith("/agents");
+    expect(globalWithWindow.window?.open).not.toHaveBeenCalled();
   });
 
   it("opens registry config in a new page from the settings menu", () => {
@@ -797,6 +859,33 @@ describe("LeftSidebar", () => {
     expect(button).toBeTruthy();
     (button?.onClick as () => void)();
     expect(mockOpenMemory).toHaveBeenCalled();
+  });
+
+  it("marks a quick action panel as opened from the navigation drawer", () => {
+    globalWithStorage.__AGENT_WEBCLIENT_RUNTIME_CONFIG__ = { QUICK_ACTIONS_ENABLED: "true" };
+    const order: string[] = [];
+    const onQuickActionOpen = jest.fn(() => {
+      order.push("mark");
+    });
+    mockOpenMemory.mockReset();
+    mockOpenMemory.mockImplementation(() => {
+      order.push("open");
+    });
+
+    renderToStaticMarkup(
+      React.createElement(
+        I18nProvider,
+        { locale: "zh-CN", fallbackLocale: "zh-CN", persistLocale: false },
+        React.createElement(LeftSidebar, { onQuickActionOpen }),
+      ),
+    );
+
+    const button = uiButtonProps.find((props) => props.text === "记忆");
+    expect(button).toBeTruthy();
+    (button?.onClick as () => void)();
+
+    // 先记下来源，再打开面板；壳层据此在面板收起后回到导航抽屉。
+    expect(order).toEqual(["mark", "open"]);
   });
 
   it("opens the agent console from Settings", () => {
@@ -1165,20 +1254,14 @@ describe("LeftSidebar", () => {
     const createdKey = "browser-coder";
 
     const agentsData = [
-      { key: "browser-coder", name: "Browser Coder" },
+      { key: "browser-coder", name: "Browser Coder", workspaceDir: "/work/project", visibilityScopes: ["invoke"] },
     ];
     getAgents.mockResolvedValue({ data: agentsData });
 
     await handleCreateAgentSuccess(createdKey, dispatch, stateRef);
 
-    // 调用了 createAgent → getAgents 刷新列表
-    expect(getAgents).toHaveBeenCalledWith({
-      includeChats: 5,
-      scope: "nav",
-      hasWorkspace: false,
-    chatsPinned: false
-    });
-    expect(getAgents).toHaveBeenCalledWith({ includeChats: 5, scope: undefined, hasWorkspace: true, chatsPinned: false });
+    expect(getAgents).toHaveBeenCalledTimes(1);
+    expect(getAgents).toHaveBeenCalledWith({ includeChats: 5, scope: "all", chatsPinned: false });
 
     // dispatch 了临时置顶
     expect(dispatch).toHaveBeenCalledWith({
@@ -1636,7 +1719,6 @@ describe("LeftSidebar", () => {
 
     const html = renderSidebar();
 
-    expect(html).not.toContain("worker-panel-role");
     expect(html).not.toContain("Operations assistant");
   });
 
@@ -1667,7 +1749,6 @@ describe("LeftSidebar", () => {
 
     const html = renderSidebar();
 
-    expect(html).not.toContain("worker-panel-role");
     expect(html).not.toContain("&quot;--&quot;");
   });
 

@@ -1,5 +1,5 @@
 import { normalizeEventDetailLevel, type EventDetailLevel } from "@/shared/data/eventDetailLevel";
-import { queryReferences } from "@/shared/contracts/references";
+import { hasUrlReference, queryReferences } from "@/shared/contracts/references";
 import { resolveChatModel } from "@/features/runs/lib/modelSelection";
 import { useCallback, useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
@@ -42,6 +42,7 @@ import type { ChatTransition } from "@/features/conversation/lib/conversationSta
 import { useI18n } from "@/shared/i18n";
 import { readEpochMillis } from "@/shared/utils/platformTime";
 import { readDesktopChatRouteRevision } from "@/shared/hooks/useDesktopRouteChange";
+import { allowsComposerAutoFocus } from "@/shared/utils/mobileRoutes";
 
 /**
  * Replay state — mutable structure used during synchronous event replay.
@@ -66,6 +67,7 @@ export interface StartNewConversationDetail {
   preserveWorkerContext: unknown;
   focusComposerOnComplete: unknown;
   composerDraft?: unknown;
+  literalComposerDraft?: unknown;
   references?: unknown;
 }
 
@@ -76,6 +78,7 @@ export function normalizeStartNewConversationDetail(
   preserveWorkerContext: boolean;
   focusComposerOnComplete: boolean;
   composerDraft?: string;
+  literalComposerDraft?: true;
   references?: unknown[];
 } | null {
   if (!isObjectRecord(detail)) return null;
@@ -96,6 +99,7 @@ export function normalizeStartNewConversationDetail(
     ...(Object.prototype.hasOwnProperty.call(detail, "composerDraft")
       ? { composerDraft: String(detail.composerDraft || "").trim() }
       : {}),
+    ...(detail.literalComposerDraft === true ? { literalComposerDraft: true as const } : {}),
     ...(Object.prototype.hasOwnProperty.call(detail, "references")
       ? { references: queryReferences(detail.references) }
       : {}),
@@ -294,6 +298,7 @@ export function useConversationActions() {
   }, [dispatch, stateRef]);
 
   const focusComposerSoon = useCallback(() => {
+    if (!allowsComposerAutoFocus()) return;
     window.requestAnimationFrame(() => {
       window.dispatchEvent(new CustomEvent("agent:focus-composer"));
     });
@@ -469,7 +474,10 @@ export function useConversationActions() {
         focusComposerOnComplete: detail.focusComposerOnComplete,
       });
       if (detail.composerDraft !== undefined) {
-        dispatch({ type: "SET_COMPOSER_DRAFT", draft: detail.composerDraft });
+        dispatch({
+          type: "SET_COMPOSER_DRAFT", draft: detail.composerDraft,
+          literal: detail.literalComposerDraft === true || hasUrlReference(detail.references ?? []),
+        });
       }
       if (detail.references !== undefined) {
         window.dispatchEvent(new CustomEvent("agent:clear-composer-attachments"));
@@ -557,7 +565,8 @@ export function useConversationActions() {
           (runtime.running || current.currentChatActiveRun?.runId)
             ? "background"
             : "blocking",
-        focusComposerOnReady: Boolean(options.focusComposerOnComplete),
+        focusComposerOnReady:
+          Boolean(options.focusComposerOnComplete) && allowsComposerAutoFocus(),
         error: "",
       };
       dispatch({ type: "BEGIN_CHAT_TRANSITION", transition });
@@ -875,8 +884,7 @@ export function useConversationActions() {
               dispatch({
                 type: "SYNC_COMPOSER_ACCESS_LEVEL",
                 chatId,
-                value: runAccessLevel.accessLevel,
-                initializeOnly: !currentChatActiveRun,
+                snapshot: runAccessLevel,
               });
             }
             dispatch({

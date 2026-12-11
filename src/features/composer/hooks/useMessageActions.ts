@@ -3,9 +3,7 @@ import { ApiError } from "@/shared/data/api/http";
 import { sendUserMessage } from "@/shared/data/api/routedClient";
 import { acceptUserOutbox, isUndeliveredMailStatus, putUserOutbox, updateUserOutbox } from "@/features/mailbox/lib/userOutbox";
 import type { SendUserMessageRequest } from "@/shared/data/api/dto/mailbox";
-import { isDesktopAppMode } from "@/shared/utils/routing";
-import { shouldCreatePrimaryChat } from "@/features/chats/lib/primaryChatIntent";
-import { referenceIds, queryReferences } from "@/shared/contracts/references";
+import { hasUrlReference, referenceIds, queryReferences } from "@/shared/contracts/references";
 import { loadKBaseOptions, unavailableKbaseIds } from "@/features/kbases/lib/kbaseOptions";
 import { MAX_KBASE_REFERENCES } from "@/features/kbases/lib/kbaseSelection";
 import { t } from "@/shared/i18n";
@@ -63,6 +61,7 @@ import { notifySelectedTextReferencesAccepted } from "@/features/selection/lib/s
 
 interface SendMessageEventDetail {
   submissionRequestId?: string;
+  literalDraft?: boolean;
   planningMode?: boolean;
   message?: unknown;
   references?: unknown;
@@ -297,10 +296,13 @@ export function useMessageActions(options: { onAgentEvent: AgentEventSink }) {
       skillReferenceAgentKey = "",
       submissionRequestId = "",
       planningModeOverride: boolean | undefined = undefined,
+      literalDraft = false,
     ) => {
       const submissionSession = getDataSessionRevision();
       const rawMessage = String(inputMessage ?? "").trim();
       const normalizedReferences = queryReferences(references);
+      const includesUrl = hasUrlReference(normalizedReferences);
+      if (includesUrl && stateRef.current.chatId && !readPendingAgentChatRoute()) return;
       // Keep display metadata before queryReferences strips resource names for the wire payload.
       const referenceAttachments = normalizeTimelineAttachments(references);
       const timelineAttachments = referenceAttachments.length ? referenceAttachments : attachments;
@@ -378,7 +380,7 @@ export function useMessageActions(options: { onAgentEvent: AgentEventSink }) {
       /* Parse @mention */
       const mentionAgents = resolveMentionCandidatesFromState(stateRef.current);
       const mentionEnabled =
-        Array.isArray(mentionAgents) && mentionAgents.length > 0;
+        !literalDraft && !includesUrl && mentionAgents.length > 0;
       const mention = mentionEnabled
         ? parseLeadingAgentMention(rawMessage, mentionAgents)
         : {
@@ -411,18 +413,6 @@ export function useMessageActions(options: { onAgentEvent: AgentEventSink }) {
       }
 
       const selectedAgentKey = selectedOwner?.kind === "agent" ? selectedOwner.agentKey : "";
-      const primary = shouldCreatePrimaryChat({
-        desktop: isDesktopAppMode(),
-        pathname: typeof window === "undefined" ? "" : window.location.pathname,
-        search: typeof window === "undefined" ? "" : window.location.search,
-        agentKey: selectedAgentKey,
-        agentMode: (stateRef.current.currentAgent?.key === selectedAgentKey ? stateRef.current.currentAgent : stateRef.current.agents.find(agent => agent.key === selectedAgentKey))?.mode,
-        isNewChatQuery,
-        primaryNavigation: stateRef.current.primaryNavigation === true,
-        // The Primary Chat pointer is a navigation fact, separate from the Agent definition.
-        hasPrimary: Boolean(stateRef.current.agents.find(agent => agent.key === selectedAgentKey)?.primaryChat?.chatId),
-      });
-
       const kbaseReferenceIds = referenceIds(normalizedReferences,"kbase");
       const validationChatId = stateRef.current.chatId;
       const validationTransitionSeq = stateRef.current.chatTransition?.seq;
@@ -469,6 +459,7 @@ export function useMessageActions(options: { onAgentEvent: AgentEventSink }) {
       const bot = String(selectedAgent?.mode || "").toUpperCase() === "BOT";
       // A leading @mention can change the target Agent, and with it the entry.
       mailboxSend = mailboxMessage && usesMailboxSend(selectedAgent?.mode);
+      if (includesUrl && bot) return;
       const botMain = bot && (isNewChatQuery || selectedAgent?.primaryChat?.chatId === chatId || stateRef.current.chats.some(item => item.chatId === chatId && item.primary));
       if (bot) planningMode = false;
       if (botMain) model = undefined;
@@ -528,7 +519,6 @@ export function useMessageActions(options: { onAgentEvent: AgentEventSink }) {
         const request: SendUserMessageRequest = {
           requestId, message: cleanMessage, chatId: bot && isNewChatQuery && !normalizedReferences.some(ref => ref && typeof ref === "object" && (ref as { type?: unknown }).type === "file") ? undefined : chatId || undefined, agentKey: selectedAgentKey,
           references: normalizedReferences.length ? normalizedReferences : undefined,
-          ...(primary ? { primary: true } : {}),
           ...(planningMode ? { planningMode: true } : {}), editingMode, accessLevel,
           model: model ? { key: model.key, reasoningEffort: model.reasoningEffort, serviceTier: model.serviceTier } : undefined,
         };
@@ -849,8 +839,6 @@ export function useMessageActions(options: { onAgentEvent: AgentEventSink }) {
           params: Object.keys(params).length > 0 ? params : undefined,
           planningMode,
           editingMode,
-          ...(primary ? { primary: true } : {}),
-
           signal: abortController.signal,
           onEvent: sessionHandleEvent,
         });
@@ -1011,6 +999,7 @@ export function useMessageActions(options: { onAgentEvent: AgentEventSink }) {
           skillReferenceAgentKey,
           detail.submissionRequestId,
           typeof detail.planningMode === "boolean" ? detail.planningMode : undefined,
+          detail.literalDraft === true,
         ).finally(() => {
           if (detail.submissionRequestId) dispatch({ type: "SETTLE_COMPOSER_SUBMISSION", requestId: detail.submissionRequestId, accepted: false });
         });

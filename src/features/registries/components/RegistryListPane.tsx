@@ -1,5 +1,5 @@
 import { CreateMenuButton } from "@/shared/ui/CreateMenuButton";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Spin } from "antd";
 import type { MenuProps } from "antd";
 import {
@@ -22,10 +22,13 @@ import type {
   RegistryConsoleTab,
 } from "@/shared/data";
 import { useI18n } from "@/shared/i18n";
+import { BottomSheet } from "@/shared/ui/BottomSheet";
 import { MaterialIcon } from "@/shared/ui/MaterialIcon";
+import { RowMoreMenu } from "@/shared/ui/RowMoreMenu";
 import { SearchFilterBar } from "@/shared/ui/SearchFilterBar";
 import { UiButton } from "@/shared/ui/UiButton";
 import { UiTag } from "@/shared/ui/UiTag";
+import { useOverflowTitle } from "@/shared/ui/useOverflowTitle";
 import styles from "./RegistryConsole.module.css";
 
 const LIST_CLASS_NAME =
@@ -36,6 +39,53 @@ const LIST_ITEM_CLASS_NAME =
   "automation-list-item tw:flex tw:w-full tw:flex-col tw:gap-[3px] tw:bg-transparent tw:px-2.5 tw:py-2 tw:text-left tw:text-ink-1 tw:hover:bg-bg-hover tw:[&.is-active]:bg-[var(--bg-selected)] tw:[&.is-active]:text-[var(--nav-selected-text)]";
 const CAPABILITY_CHIP_CLASS_NAME =
   "registry-capability-chip tw:inline-flex tw:h-5 tw:w-[22px] tw:min-w-[22px] tw:flex-none tw:items-center tw:justify-center tw:rounded-[var(--radius-sm)] tw:p-0 tw:[&_.material-icon-svg]:h-3 tw:[&_.material-icon-svg]:w-3";
+const LIST_ITEM_TITLE_CLASS_NAME =
+  "automation-list-item-title tw:inline-flex tw:min-w-0 tw:flex-1 tw:items-baseline tw:gap-[5px] tw:overflow-hidden tw:whitespace-nowrap";
+const LIST_ITEM_OWNER_CLASS_NAME =
+  "automation-list-item-owner tw:max-w-[42%] tw:flex-none tw:overflow-hidden tw:text-ellipsis tw:text-xs tw:text-ink-muted";
+const LIST_ITEM_META_CLASS_NAME =
+  "automation-list-item-meta registry-list-meta tw:flex tw:min-w-0 tw:items-center tw:gap-1.5 tw:overflow-hidden tw:text-[11px] tw:text-ink-muted";
+
+/** List row title: the tooltip repeats the visible label and only appears when it is clipped. */
+function RegistryListItemTitle({
+  ownerLabel,
+  text,
+}: {
+  ownerLabel: string;
+  text: string;
+}) {
+  const content = ownerLabel ? `[${ownerLabel}] ${text}` : text;
+  const { ref, title } = useOverflowTitle(content);
+  return (
+    <span ref={ref} className={LIST_ITEM_TITLE_CLASS_NAME} title={title}>
+      {ownerLabel ? (
+        <span className={LIST_ITEM_OWNER_CLASS_NAME}>[{ownerLabel}]</span>
+      ) : null}
+      <strong>{text}</strong>
+    </span>
+  );
+}
+
+/** List row meta: the tooltip carries the full text and only appears when it is clipped. */
+function RegistryListItemMeta({
+  tooltip,
+  meta,
+  children,
+}: {
+  tooltip: string;
+  meta: string;
+  children?: React.ReactNode;
+}) {
+  const { ref, title } = useOverflowTitle(tooltip);
+  return (
+    <span ref={ref} className={LIST_ITEM_META_CLASS_NAME} title={title}>
+      <span className="registry-list-meta-text tw:min-w-0 tw:overflow-hidden tw:text-ellipsis tw:whitespace-nowrap">
+        {meta}
+      </span>
+      {children}
+    </span>
+  );
+}
 
 export function RegistryCapabilityIconTag({
   chip,
@@ -68,6 +118,10 @@ export interface RegistryListPaneProps {
   statusDropdownOpen: boolean;
   statusFilter: RegistryStatusFilter;
   toolsLoading: boolean;
+  /** 移动端：行内「更多」改用 BottomSheet 动作面板。 */
+  mobile?: boolean;
+  /** 行内动作进行中（保存、校验、删除、载入详情）时禁用菜单。 */
+  actionsDisabled?: boolean;
   onCreate: () => void;
   onCreateConversation?: () => void;
   onRefresh: () => void;
@@ -75,6 +129,9 @@ export interface RegistryListPaneProps {
   onSelect: (item: AdminRegistryListItem) => void;
   onStatusDropdownOpenChange: (open: boolean) => void;
   onStatusFilterChange: (status: RegistryStatusFilter) => void;
+  onEditConversation?: (item: AdminRegistryListItem) => void;
+  onValidate?: (item: AdminRegistryListItem) => void;
+  onDelete?: (item: AdminRegistryListItem) => void;
 }
 
 export function RegistryCategoryTabs({
@@ -127,8 +184,68 @@ export function RegistryCategoryTabs({
 
 export function RegistryListPane(props: RegistryListPaneProps) {
   const { t } = useI18n();
+  const [actionsItem, setActionsItem] = useState<AdminRegistryListItem | null>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const isFiltered = props.searchText.trim().length > 0 ||
     (!props.isToolsTab && props.statusFilter !== "all");
+  const moreLabel = t("leftSidebar.moreActions");
+  const hasRowActions =
+    !props.isToolsTab &&
+    Boolean(props.onEditConversation || props.onValidate || props.onDelete);
+  const rowMenuItems: MenuProps["items"] = useMemo(
+    () => [
+      ...(props.onEditConversation
+        ? [
+            {
+              key: "edit-conversation",
+              icon: <MaterialIcon name="question_answer" />,
+              label: t("resourceAssistant.conversationEdit"),
+            },
+          ]
+        : []),
+      ...(props.onValidate
+        ? [
+            {
+              key: "validate",
+              icon: <MaterialIcon name="rule" />,
+              label: t("registryConsole.action.validate"),
+            },
+          ]
+        : []),
+      ...(props.onDelete
+        ? [
+            { type: "divider" as const },
+            {
+              key: "delete",
+              icon: <MaterialIcon name="delete" />,
+              label: t("registryConsole.action.delete"),
+              danger: true,
+            },
+          ]
+        : []),
+    ],
+    [props.onDelete, props.onEditConversation, props.onValidate, t],
+  );
+  const runRowAction = (key: string, item: AdminRegistryListItem) => {
+    if (key === "edit-conversation") props.onEditConversation?.(item);
+    else if (key === "validate") props.onValidate?.(item);
+    else if (key === "delete") props.onDelete?.(item);
+  };
+  const openActions = (item: AdminRegistryListItem) => {
+    setActionsItem(item);
+    setActionsOpen(true);
+  };
+  const runSheetAction = (action: "edit" | "validate" | "delete") => {
+    const item = actionsItem;
+    setActionsOpen(false);
+    if (!item) return;
+    if (action === "edit") props.onEditConversation?.(item);
+    else if (action === "validate") props.onValidate?.(item);
+    else props.onDelete?.(item);
+  };
+  const actionsName = actionsItem
+    ? registryListTitle(actionsItem) || actionsItem.file
+    : "";
   const statusMenu: MenuProps = useMemo(
     () => ({
       onClick: (info) =>
@@ -230,7 +347,7 @@ export function RegistryListPane(props: RegistryListPaneProps) {
                   const capabilityTitle = chips
                     .map((chip) => t(chip.labelKey))
                     .join(", ");
-                  return (
+                  const row = (
                     <button
                       type="button"
                       key={itemKey}
@@ -249,17 +366,10 @@ export function RegistryListPane(props: RegistryListPaneProps) {
                             data-monochrome={icon.isMonochrome}
                           />
                         ) : null}
-                        <span
-                          className="automation-list-item-title tw:inline-flex tw:min-w-0 tw:flex-1 tw:items-baseline tw:gap-[5px] tw:overflow-hidden tw:whitespace-nowrap"
-                          title={`${item.category} ${item.file}`}
-                        >
-                          {ownerLabel ? (
-                            <span className="automation-list-item-owner tw:max-w-[42%] tw:flex-none tw:overflow-hidden tw:text-ellipsis tw:text-xs tw:text-ink-muted">
-                              [{ownerLabel}]
-                            </span>
-                          ) : null}
-                          <strong>{registryListTitle(item)}</strong>
-                        </span>
+                        <RegistryListItemTitle
+                          ownerLabel={ownerLabel}
+                          text={registryListTitle(item)}
+                        />
                         <UiTag tone={registryStatusTone(item.status)}>
                           {translateWithFallback(
                             t,
@@ -268,13 +378,10 @@ export function RegistryListPane(props: RegistryListPaneProps) {
                           )}
                         </UiTag>
                       </span>
-                      <span
-                        className="automation-list-item-meta registry-list-meta tw:flex tw:min-w-0 tw:items-center tw:gap-1.5 tw:overflow-hidden tw:text-[11px] tw:text-ink-muted"
-                        title={[meta, capabilityTitle].filter(Boolean).join(" · ")}
+                      <RegistryListItemMeta
+                        tooltip={[meta, capabilityTitle].filter(Boolean).join(" · ")}
+                        meta={meta}
                       >
-                        <span className="registry-list-meta-text tw:min-w-0 tw:overflow-hidden tw:text-ellipsis tw:whitespace-nowrap">
-                          {meta}
-                        </span>
                         {chips.length ? (
                           <span
                             className="registry-capability-chips tw:inline-flex tw:flex-none tw:items-center tw:gap-1"
@@ -289,14 +396,79 @@ export function RegistryListPane(props: RegistryListPaneProps) {
                             ))}
                           </span>
                         ) : null}
-                      </span>
+                      </RegistryListItemMeta>
                     </button>
+                  );
+                  if (!hasRowActions) return row;
+                  return (
+                    <RowMoreMenu
+                      key={itemKey}
+                      items={rowMenuItems}
+                      onSelect={(info) => {
+                        info.domEvent.stopPropagation();
+                        runRowAction(info.key, item);
+                      }}
+                      label={moreLabel}
+                      ariaLabel={`${registryListTitle(item) || item.file}: ${moreLabel}`}
+                      disabled={props.actionsDisabled}
+                      className="registry-list-item-wrap"
+                      onMoreClick={
+                        props.mobile ? () => openActions(item) : undefined
+                      }
+                    >
+                      {row}
+                    </RowMoreMenu>
                   );
                 })}
               </div>
             )}
           </Spin>
         </div>
+        {props.mobile && hasRowActions ? (
+          <BottomSheet
+            open={actionsOpen}
+            onClose={() => setActionsOpen(false)}
+            ariaLabel={moreLabel}
+            getContainer=".layout-mobile"
+          >
+            <div className="registry-actions-list">
+              <div className="registry-actions-sheet-title">{actionsName}</div>
+              {props.onEditConversation ? (
+                <button
+                  type="button"
+                  className="registry-actions-row"
+                  disabled={props.actionsDisabled}
+                  onClick={() => runSheetAction("edit")}
+                >
+                  <MaterialIcon name="question_answer" />
+                  <span>{t("resourceAssistant.conversationEdit")}</span>
+                </button>
+              ) : null}
+              {props.onValidate ? (
+                <button
+                  type="button"
+                  className="registry-actions-row"
+                  disabled={props.actionsDisabled}
+                  onClick={() => runSheetAction("validate")}
+                >
+                  <MaterialIcon name="rule" />
+                  <span>{t("registryConsole.action.validate")}</span>
+                </button>
+              ) : null}
+              {props.onDelete ? (
+                <button
+                  type="button"
+                  className="registry-actions-row is-danger"
+                  disabled={props.actionsDisabled}
+                  onClick={() => runSheetAction("delete")}
+                >
+                  <MaterialIcon name="delete" />
+                  <span>{t("registryConsole.action.delete")}</span>
+                </button>
+              ) : null}
+            </div>
+          </BottomSheet>
+        ) : null}
       </div>
   );
 }

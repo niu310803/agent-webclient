@@ -59,6 +59,7 @@ export function buildRunControlPayload(options: QueryLikeParams & { references?:
 
 export function buildAccessLevelPayload(options: AccessLevelUpdateParams): Record<string, unknown> {
   return compactPayload({
+    chatId: options.chatId,
     requestId: options.requestId,
     runId: options.runId,
     ...runOwnerPayload(options.owner),
@@ -108,8 +109,6 @@ export function buildQueryPayload(options: QueryStreamParams): Record<string, un
     requestId: options.requestId,
     message: options.message,
   };
-
-  if (options.primary === true) body.primary = true;
 
   // Omitted means false on the Platform; the entry decides whether it is set.
   if (options.planningMode === true) {
@@ -328,22 +327,6 @@ export const dataEndpoints = createEndpointRegistry({
     method: "GET",
     transport: "http",
   }),
-  webappHost: defineEndpoint({ key: "admin.webapps.host", path: "/api/admin/webapps/host", method: "GET", transport: "http" }),
-  webapps: defineEndpoint({ key: "admin.webapps.list", path: "/api/admin/webapps", method: "GET", transport: "http" }),
-  webappUpload: defineEndpoint({ key: "admin.webapps.upload", path: "/api/admin/webapps/uploads", method: "POST", transport: "http" }),
-  webappPreflight: defineEndpoint({ key: "admin.webapps.preflight", path: "/api/admin/webapps/preflight", method: "POST", transport: "http" }),
-  webappInstall: defineEndpoint({ key: "admin.webapps.install", path: "/api/admin/webapps/install", method: "POST", transport: "http" }),
-  webappDetail: defineEndpoint({ key: "admin.webapps.detail", path: "/api/admin/webapps/{id}", method: "GET", transport: "http" }),
-  webappStart: defineEndpoint({ key: "admin.webapps.start", path: "/api/admin/webapps/{id}/start", method: "POST", transport: "http" }),
-  webappStop: defineEndpoint({ key: "admin.webapps.stop", path: "/api/admin/webapps/{id}/stop", method: "POST", transport: "http" }),
-  webappRestart: defineEndpoint({ key: "admin.webapps.restart", path: "/api/admin/webapps/{id}/restart", method: "POST", transport: "http" }),
-  webappOperation: defineEndpoint({ key: "admin.webapps.operation", path: "/api/admin/webapps/operations/{operationId}", method: "GET", transport: "http" }),
-  webappLogs: defineEndpoint({ key: "admin.webapps.logs", path: "/api/admin/webapps/{id}/logs", method: "GET", transport: "http" }),
-  webappLaunch: defineEndpoint({ key: "admin.webapps.launch", path: "/api/admin/webapps/{id}/launch-ticket", method: "POST", transport: "http" }),
-  webappDelete: defineEndpoint({ key: "admin.webapps.delete", path: "/api/admin/webapps/{id}", method: "DELETE", transport: "http" }),
-  webappUserConfig: defineEndpoint({ key: "admin.webapps.userConfig", path: "/api/admin/webapps/{id}/user-config", method: "PUT", transport: "http" }),
-  webappPolicy: defineEndpoint({ key: "admin.webapps.policy", path: "/api/admin/webapps/{id}/policy", method: "PUT", transport: "http" }),
-  webappRevokeSessions: defineEndpoint({ key: "admin.webapps.revokeSessions", path: "/api/admin/webapps/sessions/revoke", method: "POST", transport: "http" }),
   connectors: defineEndpoint({
     key: "connectors.list", path: "/api/connectors", method: "GET", transport: "auto",
     wsBackends: PLATFORM_WS_BACKENDS,
@@ -406,7 +389,7 @@ export const dataEndpoints = createEndpointRegistry({
   adminConnectorCredentials: defineEndpoint({ key: "admin.connectors.credentials", path: "/api/admin/connectors/auth", method: "PUT", transport: "http", payload: (id: string) => ({ id }) }),
   connectorConnect: defineEndpoint({ key: "connectorConnect", path: "/api/connectors/connect", method: "POST", transport: "http", payload: (id: string) => ({ id }) }),
   connectorDisconnect: defineEndpoint({ key: "connectorDisconnect", path: "/api/connectors/disconnect", method: "POST", transport: "http", payload: (id: string) => ({ id }) }),
-  connectorCheck: defineEndpoint({ key: "connectorCheck", path: "/api/connectors/check", method: "POST", transport: "http", payload: (id: string) => ({ id }) }),
+  connectorCheck: defineEndpoint({ key: "connectorCheck", path: "/api/connectors/check", method: "POST", transport: "http", payload: (target: { id: string; component?: string }) => target }),
   adminConnectorAuthStatus: defineEndpoint({
     key: "admin.connectors.auth.status",
     path: "/api/admin/connectors/auth",
@@ -869,6 +852,7 @@ export const dataEndpoints = createEndpointRegistry({
     payload: (options = {}) =>
       compactPayload({
         agentKey: options.agentKey,
+        agentKeys: options.agentKeys,
         openedBy: options.openedBy,
  primary: options.primary,
  lastRunId: options.lastRunId,
@@ -1127,6 +1111,12 @@ export const dataEndpoints = createEndpointRegistry({
   viewInvoke: defineEndpoint<import("@/shared/contracts/view").ViewActionRequest, import("@/shared/contracts/view").ViewActionRequest>({
     key: "view.invoke", path: "/api/view/invoke", method: "POST", transport: "auto",
     wsBackends: PLATFORM_WS_BACKENDS, payload: params => params,
+  }),
+  dictationCapabilities: defineEndpoint({
+    key: "dictation.capabilities",
+    path: "/api/dictation/capabilities",
+    method: "GET",
+    transport: "http",
   }),
   voiceCapabilities: defineEndpoint({
     key: "voice.capabilities",

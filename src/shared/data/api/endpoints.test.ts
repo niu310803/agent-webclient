@@ -8,13 +8,6 @@ import {
 } from "@/shared/data/api/endpoints";
 
 describe("endpoint payload builders", () => {
-  it("sends primary only when explicitly requested for creation", () => {
-    const base = { requestId: "req", message: "hello", owner: { kind: "agent" as const, agentKey: "a" } };
-    expect(buildQueryPayload({ ...base, primary: true })).toMatchObject({ primary: true });
-    expect(buildQueryPayload({ ...base, primary: false })).not.toHaveProperty("primary");
-    expect(buildQueryPayload(base)).not.toHaveProperty("primary");
-  });
-
   it("keeps Agent interaction capabilities out of query payloads", () => {
     const options = {requestId: "req_interaction", message: "hello", owner: { kind: "agent" as const, agentKey: "demo-agent" }, interactionConfig: {
         model: true, accessLevel: true, connectors: true,
@@ -38,10 +31,11 @@ describe("endpoint payload builders", () => {
   it("normalizes required skills while preserving references and business params", () => {
     expect(buildQueryPayload({requestId: "req_context", message: "Use the selected context", owner: { kind: "agent", agentKey: "demo-agent" }, params: { editingMode: true, topic: "guide" }, references: [...([
         { type: "chat", id: "chat_2", name: "Previous design" },
-        { type: "site", id: "website:docs", url: "https://example.com" },
+        { type: "url", url: "https://example.com", id: "url:seed", name: "Recorded address" },
+        { type: "url", url: "https://example.com" },
       ]), ...([" product-design ", "PRODUCT-DESIGN"] || []).map(id => ({type:"skill",id}))]})).toEqual({requestId: "req_context", message: "Use the selected context", agentKey: "demo-agent", params: { topic: "guide" }, references: [...([
         { type: "chat", id: "chat_2" },
-        { type: "site", id: "website:docs", url: "https://example.com" },
+        { type: "url", url: "https://example.com" },
       ]), ...(["product-design"] || []).map(id => ({type:"skill",id}))]});
   });
 

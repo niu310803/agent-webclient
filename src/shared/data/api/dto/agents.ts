@@ -113,6 +113,7 @@ export interface AdminAgentDiagnostic {
 }
 
 export interface AdminAgentSummary {
+  deviceName?: string;
   key: string;
   name: string;
   type?: "agent" | "coder";
@@ -311,7 +312,7 @@ export interface AgentEditorOptionsResponse {
 
 export interface AdminAgentConnectorBinding {
   id: string;
-  source: "preset" | "agent";
+  source: "preset" | "agent" | "private";
   active: boolean;
   pendingRemoval?: boolean;
 }

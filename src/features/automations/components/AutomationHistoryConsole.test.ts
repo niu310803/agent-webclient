@@ -47,11 +47,12 @@ describe("AutomationHistoryConsole architecture", () => {
     );
   });
 
-  it("keeps Run now in the detail menu and exposes one local view action", () => {
+  it("keeps Run now in the detail menu and opens execution details on row click", () => {
     expect(historySource).toContain('key: "trigger"');
     expect(historySource).toContain("automationConsole.action.triggerNow");
     expect(historySource).toContain("selectedTriggering");
-    expect(historySource).toContain("automationHistory.action.view");
+    expect(historySource).toContain("onView(item, event.currentTarget)");
+    expect(historySource).not.toContain("viewAction");
     expect(historySource).not.toContain("useNavigate");
   });
 });
@@ -60,9 +61,34 @@ describe("Automation execution viewer contracts", () => {
   const drawerSource = readSource(
     "src/features/automations/components/AutomationExecutionDrawer.tsx",
   );
+  const drawerStyles = readSource(
+    "src/features/automations/components/AutomationExecutionDrawer.module.css",
+  );
   it("opens a local right drawer without navigating away", () => {
     expect(drawerSource).toContain("<Drawer");
     expect(drawerSource).toContain('placement="right"');
     expect(drawerSource).not.toContain("useNavigate");
+  });
+
+  it("keeps a definite flex height chain through swipeCloseSurface so virtualized chat preview renders", () => {
+    const drawerBodyRule =
+      /\.drawer\s+:global\(\.ant-drawer-body\)\s*\{([^}]*)\}/.exec(drawerStyles)?.[1] ?? "";
+    const swipeSurfaceRule =
+      /\.swipeCloseSurface\s*\{([^}]*)\}/.exec(drawerStyles)?.[1] ?? "";
+    const tabsRule =
+      /\.tabs\s*\{([^}]*)\}/.exec(drawerStyles)?.[1] ?? "";
+
+    expect(drawerBodyRule).toMatch(/display:\s*flex\s*;/);
+    expect(drawerBodyRule).toMatch(/flex-direction:\s*column\s*;/);
+    expect(drawerBodyRule).toMatch(/min-height:\s*0\s*;/);
+
+    expect(swipeSurfaceRule).toMatch(/display:\s*flex\s*;/);
+    expect(swipeSurfaceRule).toMatch(/flex-direction:\s*column\s*;/);
+    expect(swipeSurfaceRule).toMatch(/height:\s*100%\s*;/);
+    expect(swipeSurfaceRule).toMatch(/min-height:\s*0\s*;/);
+    expect(swipeSurfaceRule).not.toMatch(/min-height:\s*100%\s*;/);
+
+    expect(tabsRule).toMatch(/height:\s*100%\s*;/);
+    expect(tabsRule).toMatch(/min-height:\s*0\s*;/);
   });
 });

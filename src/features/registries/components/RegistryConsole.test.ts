@@ -40,13 +40,26 @@ jest.mock("antd", () => {
     );
   Input.TextArea = (props: any) => React.createElement("textarea", props);
   return {
+    Drawer: ({ open, children, rootClassName }: any) =>
+      open
+        ? React.createElement("section", { className: rootClassName }, children)
+        : null,
     Dropdown: ({ children }: any) => React.createElement(React.Fragment, null, children),
     Input,
+    Modal: { confirm: jest.fn() },
     Spin: ({ children }: any) => React.createElement(React.Fragment, null, children),
+    message: {
+      info: jest.fn(),
+      success: jest.fn(),
+      error: jest.fn(),
+      warning: jest.fn(),
+    },
   };
 });
 
 jest.mock("@/shared/data", () => ({
+  ApiError: class ApiError extends Error {},
+  deleteAdminSource: jest.fn(),
   getAdminRegistries: jest.fn(),
   getAdminSource: jest.fn(),
   updateAdminSource: jest.fn(),
@@ -92,12 +105,12 @@ const registryItems: AdminRegistryListItem[] = [
   },
 ];
 
-function renderRegistryConsole(locale: Locale) {
+function renderRegistryConsole(locale: Locale, mobile = false) {
   return renderToStaticMarkup(
     React.createElement(
       I18nProvider,
       { locale, persistLocale: false },
-      React.createElement(RegistryConsole),
+      React.createElement(RegistryConsole, { mobile }),
     ),
   );
 }
@@ -111,6 +124,15 @@ describe("RegistryConsole", () => {
     expect(html).toContain("registry-category-tabs-actions");
     expect(html).toContain("is-icon-only");
     expect(html).not.toContain("command-modal-section");
+  });
+
+  it("moves the registry list into a left drawer on mobile", () => {
+    const html = renderRegistryConsole("zh-CN", true);
+
+    expect(html).toContain("registry-mobile-list-drawer");
+    expect(html).toContain("registry-console-list-pane");
+    expect(html).toContain("registry-console-detail-region");
+    expect(html).not.toContain("registry-console-resize-handle");
   });
 
   it("renders provider/model/tool management in Chinese", () => {
@@ -297,7 +319,31 @@ describe("RegistryConsole", () => {
     expect(source).toContain("getAdminSource");
     expect(source).toContain("validateAdminRegistry");
     expect(source).toContain("updateAdminSource");
+    expect(source).toContain("deleteAdminSource");
     expect(source).toContain("setDirty(true)");
     expect(source).toContain("window.confirm");
+  });
+
+  it("wires row actions and delete into the list pane and console", () => {
+    const listPane = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        "src/features/registries/components/RegistryListPane.tsx",
+      ),
+      "utf8",
+    );
+    const console = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        "src/features/registries/components/RegistryConsole.tsx",
+      ),
+      "utf8",
+    );
+
+    expect(listPane).toContain("RowMoreMenu");
+    expect(listPane).toContain("registryConsole.action.delete");
+    expect(console).toContain("runtime.deleteItem");
+    expect(console).toContain("runtime.validateItem");
+    expect(console).toContain("Modal.confirm");
   });
 });

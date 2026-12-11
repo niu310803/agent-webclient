@@ -1,5 +1,6 @@
-import { initializeChatModel, updateComposerModel, syncChatModel } from "@/features/composer/lib/composerModelSelection";
+import { initializeChatModel, setPendingAgentModel, updateComposerModel, syncChatModel } from "@/features/composer/lib/composerModelSelection";
 import { resolveComposerAccessScope, updateComposerAccessLevel } from "@/features/composer/lib/composerAccessLevel";
+import { switchRightSidebarChat } from "@/features/viewers/lib/viewerState";
 import type { AppAction } from "@/app/state/actions";
 import type { AppState } from "@/app/state/types";
 import {
@@ -8,6 +9,7 @@ import {
 } from "@/features/composer/lib/composerState";
 import { reduceComposerSteerState } from "@/features/composer/lib/pendingSteers";
 import { MAX_DEBUG_LINES, MAX_EVENTS } from "@/app/state/constants";
+import { mergeRunAccessLevel } from "@/features/runs/lib/accessLevel";
 import { bindRunAgentKey } from "@/features/runs/lib/runAgentIdentity";
 import { appendVisibleDebugEvent } from "@/features/events/lib/debugEventDisplay";
 import {
@@ -144,6 +146,7 @@ export function reduceConversationState(
 			return {
 				...state,
 				...switchComposerChat(state, state.chatId, action.chatId),
+				...switchRightSidebarChat(state, state.chatId, action.chatId),
 				chatId: action.chatId,
 				currentChatActiveRun: isNewChatId ? null : state.currentChatActiveRun,
 				pendingNewChatAgentKey: action.chatId
@@ -295,15 +298,26 @@ export function reduceConversationState(
 			}, action.value);
 		case "SET_COMPOSER_MODEL":
 			return updateComposerModel(state, action.target, action.value, action.initializeOnly);
+		case "SET_PENDING_AGENT_MODEL":
+			return setPendingAgentModel(state, action.target, action.value);
 		case "SET_COMPOSER_ACCESS_LEVEL":
 			return { ...state, ...updateComposerAccessLevel(state, action.target, action.value, action.initializeOnly) };
-		case "SYNC_COMPOSER_ACCESS_LEVEL":
-			return { ...state, runtimeAccessLevelByChatId: { ...state.runtimeAccessLevelByChatId,
-                [JSON.stringify([resolveComposerAccessScope(state.accessToken), action.chatId])]: action.value } };
+		case "SYNC_COMPOSER_ACCESS_LEVEL": {
+			const scope = resolveComposerAccessScope(state.accessToken);
+			if (action.scope !== undefined && action.scope !== scope) return state;
+			const key = JSON.stringify([scope, action.chatId, action.snapshot.runId]);
+			const previous = state.runtimeAccessLevelByRun?.[key];
+			const snapshot = mergeRunAccessLevel(previous, action.snapshot);
+			if (snapshot === previous) return state;
+			return { ...state, runtimeAccessLevelByRun: { ...state.runtimeAccessLevelByRun, [key]: snapshot } };
+		}
 		case "SET_COMPOSER_DRAFT": {
 			return {
 				...state,
 				...updateComposerDraft(state, state.chatId, action.draft),
+				literalNewChatDraft: state.chatId
+					? state.literalNewChatDraft
+					: action.literal ?? (Boolean(action.draft) && state.literalNewChatDraft),
 			};
 		}
 		case "ENQUEUE_PENDING_STEER":

@@ -21,6 +21,8 @@
 ## 展示与编辑
 列表按名称、id、技能和组件 serverKey 搜索。搜索框复用 /registries 的 SearchFilterBar，输入框右侧筛选菜单提供全部、MCP、CLI、VIEW；非全部筛选时高亮入口。组件筛选依据 hasMcp/hasCli/hasView，同一混合包可以出现在多种筛选结果中。管理列表和详情页签旁使用目录返回的 iconUrl 展示品牌图标；缺失、HTTP 失败或图片解码失败时回退 hub。图标通过带鉴权的 HTTP Blob 请求读取 /api/connectors/icon，不把凭据放在 URL，也不把 SVG 插入 DOM；URL 随版本变化后重新加载，切换或卸载时取消请求并释放 Blob URL。connector.json 的 icon 包内路径由表单编辑保留，也可在 JSON 源码中修改。
 
+移动端 /mobile/connectors 复用同一页面，但列表收进左侧全宽抽屉：页面标题栏右侧显示当前连接器（或未归属工具）图标、名称与切换图标，点它或从非输入区域右滑打开，左滑关闭；选中连接器或未归属工具后抽屉自动收起。长按列表行或点行尾「更多」用底部动作面板展示置顶、通过对话编辑、删除；底部面板与列表抽屉互不影响，Esc/遮罩先关面板。触屏下行尾「更多」常驻，列表行预留按钮宽度，避免遮挡版本号和类型标签；移动端详情页签栏只保留保存按钮（图标），刷新和检查收进行尾「更多操作」按钮，点击用底部动作面板展示；页签文字保留并压缩间距保持同排。文件树不涉及。桌面端保留内嵌可调宽列表与 hover 才显现的「更多」按钮。
+
 列表不显示 ID：首行名称与版本两端对齐，底行左侧显示授权状态或同步失败，右侧显示 CLI/MCP 类型。行尾提供与其它列表一致的「更多操作」：按钮只在 hover、键盘聚焦或菜单展开时叠加显现，点击或右键行内任意位置打开同一份菜单（置顶、通过对话编辑、删除），按钮显现时淡出被覆盖的版本号与类型标签，行内文字位置保持不变。目录加载完成后对需要查询授权的模式逐项异步检查，首次显示“检查中”；no_auth 直接显示“无需配置”，不请求认证接口；检查失败时明确提示并保留上次已知状态。布局参考技能管理台，以标题和间距分组，减少嵌套边框。
 
 详情分为“概览 / 配置 / 技能（数量）”。概览保留基本信息与账号授权，配置展示 CLI/bin 说明、MCP 组件、工具及同步状态；CLI 的 init/versionCheck/登录声明不会由配置编辑页面执行，包内可执行文件可以随 ZIP 导入。
@@ -39,19 +41,15 @@ MCP 支持每个组件的完整 HTTP URL、stdio 命令与参数、毫秒超时�
 
 ## Composer 中的 Agent 挂载
 
-目录读取、挂载读取和开关写入统一经 `routedClient` 选择传输。Platform 复用现有主 WebSocket（Desktop 经 Frame Port/Broker），Gateway 未支持这些 WS 路由时静态使用 HTTP；WS 失败不回退 HTTP、不自动重放写入。目录不进入 server-state 缓存，每次打开及既有目录更新、页面可见刷新均重新读取；挂载状态复用独立的当前智能体详情 `currentAgent` 和详情缓存，不新增挂载 GET。管理目录、连接配置快照、认证和图标沿用各自 HTTP 路径。`/api/connectors/connection` 的全量与单项快照没有 WS 对应路由；配置观察与开启前校验使用该 HTTP 契约，不能将它当作 WS 失败后的回退。
+目录读取、挂载读取和开关写入统一经 `routedClient` 选择传输。Platform 复用现有主 WebSocket（Desktop 经 Frame Port/Broker），Gateway 未支持这些 WS 路由时静态使用 HTTP。WS 失败不回退 HTTP、不自动重放写入。目录不进入 server-state 缓存，打开菜单、收到目录更新、窗口重新聚焦及恢复可见时重新读取。挂载状态复用独立的当前智能体详情 `currentAgent` 和详情缓存，不新增挂载 GET。开启前通过 HTTP `GET /api/connectors/connection?id=...` 重查单项配置。管理目录、认证和图标沿用各自 HTTP 路径。
 
 WS `/api/agent` 返回 tools/skills/connectors ID 数组；WS `/api/connectors` 使用可选 `{agentKey}` 读取目录和状态；WS `/api/agents/connectors` 使用 `{agentKey,connectorId,enabled}` 更新单项。Platform 保留旧挂载 GET/WS 读取兼容，WebClient 不再调用。只要出现 connectorId 或 enabled 就按写请求校验，包括 `enabled:false`、null 和不完整写入；响应仍为原有精简 DTO。
 
-“+ → 连接器”使用 `GET /api/connectors?agentKey=<key>` 读取精简候选目录，返回 id/name、非空 description/iconUrl/mutuallyExclusiveWith、本地 readiness 与可选 mcp[]（agentKey/serverKey/status/toolCount，只含该 Agent 当前发布版本中启用的组件，每个组件最多一条；禁用组件与旧 Run 保留的版本只出现在管理目录）；搜索仅匹配 id、名称和说明。默认预置由 Platform 的全局与 mode 配置决定，不出现在候选和挂载 ID 中。非预置 builtin 仍可选择，包只读不限制普通挂载开关。
+“+ → 连接器”使用 `GET /api/connectors?agentKey=<key>` 读取精简候选目录，条目返回 `id`、`name`、`availability`、指定 Agent 时的 `active`，以及可选的 `description`、`iconUrl`、`mutuallyExclusiveWith` 和 `mcp[]`。`availability.state` 为 `ready`、`pending`、`unavailable` 或 `unknown`，`reason` 提供具体原因。`mcp[]` 保留 agentKey/serverKey/status/toolCount，只含当前发布版本中启用的组件，每个组件最多一条。禁用组件与旧 Run 保留的版本可在管理目录查看。搜索仅匹配 ID、名称和说明。默认预置由 Platform 的全局与 mode 配置决定，并从候选和普通挂载 ID 中排除。非预置 builtin 仍可选择，包只读不限制普通挂载开关。
 
-开关读取 `/api/agent.connectors` 的已保存非预置 ID；`PUT /api/agents/connectors` 仅提交 `{agentKey,connectorId,enabled}`，响应仍为 `{agentKey,connectorIds,reloadPending}`。目录在指定 Agent 时返回 agentKey 和 reloadPending，表示完整配置与运行时仍不一致；全局目录省略这两个字段。账号授权与挂载独立，关闭开关不注销部署共享账号。Composer 不请求 admin 目录或挂载接口；候选目录不接收版本、认证详情、组件清单、技能或 activeConnectorIds。
+开关只读取 `/api/agent.connectors` 的已保存非预置 ID。`PUT /api/agents/connectors` 提交 `{agentKey,connectorId,enabled}`，响应为 `{agentKey,connectorIds,reloadPending}`。连接器已勾选但 `active:false` 时显示挂载待生效。账号断开或授权失效时保留已保存挂载和图标入口，并在弹层中用红字提示重新连接。关闭开关只修改当前 Agent 的挂载，共享账号授权由连接器中心管理。Composer 不请求管理端目录或认证详情。
 
-Composer 另用现有 HTTP `GET /api/connectors/connection` 读取连接配置快照，仅保存满足配置条件的 ID 投影；开关开启须同时属于已保存关联和该投影。配置条件取 `configurationRequired/configured`，不以 readiness 推断解绑；已配置但准备中、授权失效或暂不可用仍保留原选择。`no_auth` 无需配置；Platform 保留命名空间 `builtin.*` 中旧版 delegated/not_required CLI 可沿用其自身认证，外部 delegated 包仍须 `configured:true`，因此企业微信解绑后关闭开关。该观察不修改 Agent 源码、认证会话或凭据。
-
-打开菜单、收到 agents/connectors/config 目录更新、窗口重新聚焦及恢复可见时刷新配置快照；菜单持续打开且页面可见时每 30 秒补查配置，不重复读取 Agent，也不探测 CLI。配置投影变化时刷新候选目录以校准可用状态和 MCP 提示；背景配置读取保留已有开关交互。开启前按 ID 再读最新配置，未配置时提示先到连接器中心连接。排序与互斥检查仍使用完整已保存关联；若解绑后保留的选择造成互斥，现有冲突提示提供明确的取消选择动作。
-
-目录状态只读取既有认证/准备及 MCP 同步快照，不执行 CLI 或主动探测上游。菜单打开期间，仅 reloadPending、preparing/pending_verification 或 MCP pending/syncing 每次响应后间隔 2 秒补查目录；状态稳定、读取失败或关闭菜单后停止。未挂载与不可用分别显示，不用可用性推断开关。
+开启前按 ID 读取最新连接快照。OneID 首次挂载复用宿主身份，Platform 返回已授权且用户未主动断开时可直接开启。其他需配置账号的连接器继续检查 `configured`，并兼容旧内置委托认证。关闭已有挂载可直接提交。排序与互斥检查继续使用完整的已保存挂载。目录状态来自本地授权、准备及 MCP 同步快照，读取不会执行 CLI 或探测上游，状态未确认单独显示。
 
 保存期间使 Agent 详情缓存与在途可用性检查失效，显示加载并禁止重复切换，成功后使用响应中的配置；失败保留诊断并重新读取源配置，避免网络中断后误报状态。初始配置加载失败时不假设所有连接器关闭，提供重试。切换 Agent 或关闭面板后忽略旧响应。
 
@@ -160,11 +158,11 @@ Standalone 使用 sandbox 模态 iframe；Desktop 使用独立 v1 Connector Auth
 
 概览中的私有凭据入口采用“重新绑定”：先确认清单能够生成有效凭据表单，缺少字段定义时禁止清理；用户确认清理影响后，通过现有退出授权接口清除当前连接器的活动凭据、待验证凭据及验证状态，成功后才打开新的凭据表单。认证状态为未登录或失败时也不能推定旧凭据已不存在，因此仍执行同一清理步骤。清理保留连接器安装包和 Agent 挂载配置，但重新绑定完成前使用此账号的调用不可用。取消确认不发请求；清理失败或响应无法确认时停留在原面板，不打开表单、不自动重放清理。成功清理同步移除本页旧的待验证/结果未知标记，离页或切换连接器后迟到结果不能打开表单。该流程仅用于 token 模式，不改变 OAuth、受管 CLI、委托认证、无需认证或 Desktop SSO 的交互。
 
-连接器详情新增业务“去对话”，与“通过对话修改”分别服务实际使用和包定义编辑。业务入口按资源助手相同规则解析默认普通 Chat Agent，先检查准备状态，需要时显式 POST prepare 并进行有界观察；未完成配置或授权时保留本页并引导概览。连接就绪后读取/设置该 Agent 的实际安装包 connectorId，等 activeConnectorIds 包含它且 reloadPending=false 才导航。已经生效不重复挂载；写结果未知只重读真实状态，不重放变更。等待期间切换条目、离开页面或改动配置草稿均不得由迟到结果跳走，准备按连接器部署共享，当前协议没有本页独占的任务身份；取消等待与页面卸载均只停止本页观察，不取消共享准备。
+连接器详情的「检查」使用已保存配置，结果留在当前详情。桌面在页签栏操作，移动端从「更多操作」打开；「保存」继续提交当前配置草稿。检查通过 HTTP `POST /api/connectors/check` 按包 ID 执行，无需默认 Agent、Agent 挂载或新 Chat。切换包或离开详情时中止页面请求并丢弃迟到结果。「通过对话编辑」仍由资源助手打开包编辑流程。
 
-业务导航使用 newChat + 显式 composerDraft（无例文时为空字符串），不携带 composerSkill，不自动发送。输入草稿、上次技能的替换和一次性参数消费归 Chat Composer；管理宿主按相同规则交接。安装包 ID 来自目录和 Platform 响应，不根据 Market 资源 ID 猜测。
-
-Standalone 业务“去对话”在准备/挂载前确认未保存修改，确认与管理台 Router blocker 共用一次性许可。许可绑定当时的连接器、文件、原哈希、草稿编辑版本，并只在操作成功后为精确 pathname/search/hash 授予；任意路由尝试即消费，后续编辑（含撤销恢复同样文字）、保存、取消或失败都不能复用。该许可不清 dirty、不删除草稿、不放行其他目标。包定义的“通过对话创建／修改”在 Standalone 只由最终 Router blocker 确认；Desktop 保留原有前置确认及宿主导航。
+- OneID CLI 和声明受管登录的 self CLI 可执行 `cli.json.status`，由 Platform 运行命令并按包配置验证结果。CLI 准备在概览中独立发起，`versionCheck` 属于准备阶段。未准备、未声明状态命令及接口不支持的认证方式分别展示原因。
+- Token 检查按包执行。Platform 验证声明的 CLI 状态命令，并对包内 MCP 组件（Streamable HTTP 或 stdio）执行协议初始化和工具列表读取。结果标明参与检查的组件；组合失败时接口不提供逐组件归因。存在不可检查的禁用组件时，不发起整包 Token 检查。仅配置、待验证、缓存状态均不形成实测结论。
+- `mcp` 认证的 HTTP 组件可按组件发起授权发现。当前 HTTP 接口只返回授权发现或本地授权状态，无法完整验证已授权组件的初始化和工具列表。独立 HTTP MCP 协议检查目前由 Platform 的 Run 内工具提供；`none`、`oneid`、`self` 的 MCP、非 Token 的 stdio、VIEW 和原生工具没有可供详情直接调用的同级检查入口。
 
 ### 管理工具归属
 
@@ -178,3 +176,5 @@ Standalone 业务“去对话”在准备/挂载前确认未保存修改，确�
 连接器目录列表仅展示图标、名称、版本、认证状态与组件类型，不展示 description；描述仍保留在详情。缺省图标使用随主题变色的细线连接符和浅色圆角底，包内图标沿用资源文件。
 
 MCP 预选图标使用专门绘制的彩色 SVG（联结、数据晶格、执行脉冲、棱镜、知识花瓣、探索轨道、灵感星芒、服务矩阵），源码位于 features/connectors/assets/mcp-icons；选择器与 Platform 包内 SVG 保持一致。已有 preset ID 保持稳定，图稿更新不自动改写既有连接器包。
+
+通过对话编辑使用 Desktop 提供的 Chat 默认配置，或独立 WebClient 中用户保存的普通 Agent 选择。

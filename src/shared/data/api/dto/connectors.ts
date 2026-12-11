@@ -55,6 +55,12 @@ export interface ConnectorListResponse {
   connectors: ConnectorSummary[];
 }
 
+export type ConnectorAvailability =
+  | { state: "ready" }
+  | { state: "pending"; reason: "authorization_pending" | "verification_pending" | "preparing" | "syncing" }
+  | { state: "unavailable"; reason: "account_not_connected" | "account_disconnected" | "authorization_invalid" | "service_unavailable" }
+  | { state: "unknown"; reason: "status_unknown" };
+
 /** Composer catalog: only fields needed for display, search and selection. */
 export interface ConnectorOption {
   id: string;
@@ -62,7 +68,8 @@ export interface ConnectorOption {
   description?: string;
   iconUrl?: string;
   mutuallyExclusiveWith?: string[];
-  readiness?: "unknown" | "no_auth" | "configuration_required" | "authorization_required" | "pending_verification" | "preparing" | "ready" | "unavailable";
+  active?: boolean;
+  availability: ConnectorAvailability;
   mcp?: Array<{ agentKey?: string; serverKey: string; status: ConnectorMcpStatus["status"]; toolCount: number }>;
 }
 
@@ -174,6 +181,8 @@ export interface ConnectorAuthSession {
   userCodeExpiresAt?: string;
   authBrowser?: "system" | "embedded";
   message?: string;
+  /** Returned by an explicit MCP authorization discovery check. */
+  discovery?: { componentId?: string; status: "passed" | "failed"; code?: string };
   /** Candidate credentials are being checked; existing active credentials may remain usable. */
   pendingVerification?: boolean;
   expiresAt: string;
@@ -190,6 +199,7 @@ export interface AgentConnectorsResponse {
 }
 
 export interface AdminAgentConnectorsResponse extends AgentConnectorsResponse {
+  privateConnectorIds?: string[];
   presetConnectorIds: string[];
   declaredConnectorIds: string[];
   activeConnectorIds: string[];
@@ -216,6 +226,7 @@ export interface UpdateConnectorOrderRequest {
 export interface ConnectorConnection {
   connectorId: string;
   configured: boolean;
+  disconnected?: boolean;
   configurationRequired: boolean;
   readiness: string;
   authentication: ConnectorAuthSession;

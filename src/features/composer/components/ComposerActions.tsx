@@ -27,7 +27,9 @@ import { useAgentConnectors } from "@/features/connectors/hooks/useAgentConnecto
 import { useConnectorPickerCatalog } from "@/features/connectors/hooks/useConnectorPickerCatalog";
 import { ConnectorIcon } from "@/features/connectors/components/ConnectorIcon";
 import { AgentConnectorPicker } from "@/features/connectors/components/AgentConnectorPicker";
-import { orderConnectorsBuiltinLast } from "@/features/connectors/lib/connectorSelection";
+import { connectorOptionStatus, orderConnectorsBuiltinLast } from "@/features/connectors/lib/connectorSelection";
+import { isMobilePath } from "@/shared/utils/mobileRoutes";
+import { BottomSheet } from "@/shared/ui/BottomSheet";
 import { useOptionalAppContext } from "@/app/state/AppContext";
 const presentationClasses = bindCssModuleClasses({
   ...timelinePresentation,
@@ -83,6 +85,8 @@ interface ComposerActionsProps extends Omit<
 > {
   accessLevel: QueryAccessLevel;
   defaultAccessLevel?: QueryAccessLevel;
+  accessDisabled?: boolean;
+  accessPending?: boolean;
   isFrontendActive: boolean;
   isVoiceMode: boolean;
   isStreaming: boolean;
@@ -97,7 +101,7 @@ interface ComposerActionsProps extends Omit<
   editingMode: boolean;
   canUseEditingMode: boolean;
   currentChatId: string;
-  voiceEnabled: boolean;
+  dictationEnabled: boolean;
   hasUploadingAttachments: boolean;
   speechListening: boolean;
   speechSupported: boolean;
@@ -113,7 +117,7 @@ interface ComposerActionsProps extends Omit<
 
 export const ComposerActions: React.FC<ComposerActionsProps> = (props) => {
   const hasAppContext = Boolean(useOptionalAppContext());
-  if (isEmbedMode() || !props.currentAgentKey || !hasAppContext) {
+  if (isEmbedMode() || !props.currentAgentKey || !hasAppContext || props.interactionConfig?.connectors === false) {
     return <ComposerActionsPure {...props} />;
   }
   return (
@@ -132,6 +136,8 @@ const ComposerActionsPure: React.FC<
   interactionConfig,
   accessLevel,
   defaultAccessLevel,
+  accessDisabled,
+  accessPending,
   isFrontendActive,
   isVoiceMode,
   isStreaming,
@@ -146,7 +152,7 @@ const ComposerActionsPure: React.FC<
   editingMode,
   canUseEditingMode,
   currentChatId,
-  voiceEnabled,
+  dictationEnabled,
   hasUploadingAttachments,
   speechListening,
   speechSupported,
@@ -158,6 +164,7 @@ const ComposerActionsPure: React.FC<
   onTogglePlanningMode,
   onEditingModeChange,
   onAddReference,
+  onOpenCamera,
   currentAgentKey,
   isMainChatRunning,
   selectedSkillIds,
@@ -211,8 +218,10 @@ const ComposerActionsPure: React.FC<
       window.location.pathname.startsWith("/copilot"),
     [],
   );
+  const mobile = isMobilePath(typeof window === "undefined" ? undefined : window.location?.pathname);
 
   const [connectorPickerOpen, setConnectorPickerOpen] = useState(false);
+  const [connectorPickerSession, setConnectorPickerSession] = useState(0);
   const [connectorSearch, setConnectorSearch] = useState("");
   // Desktop 的侧栏与 Composer 分处宿主和 guest 两个文档，切换对话的点击
   // 不会进入 guest，antd Popover 收不到 outside-click；而会话切换一开始
@@ -268,6 +277,70 @@ const ComposerActionsPure: React.FC<
     </UiButton>
   );
 
+  const handleConnectorTriggerClick = () => {
+    if (!mobile) return;
+    if (connectorPickerOpen) {
+      setConnectorPickerOpen(false);
+      return;
+    }
+    setConnectorPickerSession(session => session + 1);
+    setConnectorPickerOpen(true);
+  };
+  const connectorPickerContent = (
+    <div
+      className={
+        mobile
+          ? presentationClasses("composer-connector-picker-sheet-content")
+          : undefined
+      }
+      style={mobile ? undefined : { width: 240 }}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <AgentConnectorPicker
+        key={mobile ? connectorPickerSession : undefined}
+        agentKey={currentAgentKey || ""}
+        search={connectorSearch}
+        onSearchChange={setConnectorSearch}
+        disabled={addMenuDisabled}
+      />
+    </div>
+  );
+  const connectorStackButton = (
+    <button
+      type="button"
+      className={presentationClasses("composer-connector-stack-btn")}
+      // 数量与序号交给 CSS 计算堆叠/展开偏移，展开只改 transform 不占布局
+      style={{
+        "--connector-avatar-count": connectorStackItems.length,
+      } as React.CSSProperties}
+      data-expanded={connectorPickerOpen ? "true" : undefined}
+      disabled={interactionDisabled}
+      aria-label={t("composer.addMenu.section.connectors")}
+      aria-haspopup={mobile ? "dialog" : "menu"}
+      aria-expanded={connectorPickerOpen}
+      onClick={handleConnectorTriggerClick}
+    >
+      <span className={presentationClasses("composer-connector-avatar-stack")}>
+        {connectorStackItems.map((connector, index) => {
+          const name = connector.name || connector.id;
+          const status = connectorOptionStatus(connector);
+          return (
+            <span
+              key={connector.id}
+              className={presentationClasses("composer-connector-avatar-item")}
+              data-unavailable={connector.availability?.state === "unavailable" || undefined}
+              style={{
+                "--connector-avatar-index": index,
+              } as React.CSSProperties}
+              title={status ? `${name} · ${t(`composer.addMenu.connectors.status.${status}`)}` : name}
+            >
+              <ConnectorIcon item={connector} size={16} />
+            </span>
+          );
+        })}
+      </span>
+    </button>
+  );
   return (
     <Flex vertical style={{ width: "100%" }}>
       {isCopilot && (
@@ -302,6 +375,7 @@ const ComposerActionsPure: React.FC<
                 lockedSkillIds={lockedSkillIds}
                 onSelectSkills={onSelectSkills}
                 onOpenFilePicker={openFilePicker}
+                onOpenCamera={onOpenCamera}
                 onCaptureScreenshot={() => void captureDesktopScreenshot()}
                 screenshotDisabledReason={screenshotDisabledReason}
                 onAddReference={onAddReference}
@@ -347,68 +421,39 @@ const ComposerActionsPure: React.FC<
                 </Tooltip>
               )}
               {enabledConnectors.length > 0 && (
-                <Popover
-                  open={connectorPickerOpen}
-                  onOpenChange={setConnectorPickerOpen}
-                  trigger={["click"]}
-                  placement="topLeft"
-                  arrow={false}
-                  destroyOnHidden
-                  classNames={{
-                    root: presentationClasses(
-                      "composer-connector-picker-popover",
-                    ),
-                  }}
-                  content={
-                    <div
-                      style={{ width: 240 }}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <AgentConnectorPicker
-                        key={currentAgentKey}
-                        agentKey={currentAgentKey || ""}
-                        search={connectorSearch}
-                        onSearchChange={setConnectorSearch}
-                        disabled={addMenuDisabled}
-                      />
-                    </div>
-                  }
-                >
-                  <button
-                    type="button"
-                    className={presentationClasses(
-                      "composer-connector-stack-btn",
-                    )}
-                    // 数量与序号交给 CSS 计算堆叠/展开偏移，展开只改 transform 不占布局
-                    style={{
-                      "--connector-avatar-count": connectorStackItems.length,
-                    } as React.CSSProperties}
-                    data-expanded={connectorPickerOpen ? "true" : undefined}
-                    disabled={interactionDisabled}
-                    aria-label={t("composer.addMenu.section.connectors")}
-                  >
-                    <span
-                      className={presentationClasses(
-                        "composer-connector-avatar-stack",
+                mobile ? (
+                  <>
+                    {connectorStackButton}
+                    <BottomSheet
+                      open={connectorPickerOpen}
+                      onClose={() => setConnectorPickerOpen(false)}
+                      ariaLabel={t("composer.addMenu.section.connectors")}
+                      getContainer=".layout-mobile"
+                      rootClassName={presentationClasses(
+                        "composer-connector-picker-sheet",
                       )}
                     >
-                      {connectorStackItems.map((connector, index) => (
-                        <span
-                          key={connector.id}
-                          className={presentationClasses(
-                            "composer-connector-avatar-item",
-                          )}
-                          style={{
-                            "--connector-avatar-index": index,
-                          } as React.CSSProperties}
-                          title={connector.name || connector.id}
-                        >
-                          <ConnectorIcon item={connector} size={16} />
-                        </span>
-                      ))}
-                    </span>
-                  </button>
-                </Popover>
+                      {connectorPickerContent}
+                    </BottomSheet>
+                  </>
+                ) : (
+                  <Popover
+                    open={connectorPickerOpen}
+                    onOpenChange={setConnectorPickerOpen}
+                    trigger={["click"]}
+                    placement="topLeft"
+                    arrow={false}
+                    destroyOnHidden
+                    classNames={{
+                      root: presentationClasses(
+                        "composer-connector-picker-popover",
+                      ),
+                    }}
+                    content={connectorPickerContent}
+                  >
+                    {connectorStackButton}
+                  </Popover>
+                )
               )}
               {editingMode && canUseEditingMode ? (
                 <Tooltip title={t("composer.editingMode.tooltip")}>
@@ -452,6 +497,8 @@ const ComposerActionsPure: React.FC<
               interactionConfig={interactionConfig}
               accessLevel={accessLevel}
               defaultAccessLevel={defaultAccessLevel}
+              accessDisabled={accessDisabled}
+              accessPending={accessPending}
               disabled={true}
               compact={compact}
               modelOverride={modelOverride}
@@ -486,13 +533,15 @@ const ComposerActionsPure: React.FC<
               interactionConfig={interactionConfig}
               accessLevel={accessLevel}
               defaultAccessLevel={defaultAccessLevel}
+              accessDisabled={accessDisabled}
+              accessPending={accessPending}
               disabled={interactionDisabled || isFrontendActive}
               compact={compact}
               modelOverride={modelOverride}
               onAccessLevelChange={onAccessLevelChange}
               onModelOverrideChange={onModelOverrideChange}
             />
-            {voiceEnabled ? (
+            {dictationEnabled && speechSupported ? (
               <UiButton
                 className={`${VOICE_BUTTON_BASE_CLASS} ${voiceButtonStateClass}`}
                 variant="secondary"
@@ -501,11 +550,9 @@ const ComposerActionsPure: React.FC<
                 disabled={interactionDisabled || isFrontendActive}
                 onClick={toggleSpeechInput}
                 aria-label={
-                  !speechSupported
-                    ? t("composer.actions.voiceUnavailable")
-                    : speechListening
-                      ? t("composer.actions.stopVoiceInput")
-                      : t("composer.actions.voiceInput")
+                  speechListening
+                    ? t("composer.actions.stopVoiceInput")
+                    : t("composer.actions.voiceInput")
                 }
                 title={
                   isFrontendActive
@@ -538,15 +585,10 @@ const ComposerActionsWithConnectors: React.FC<
   const enabledConnectors = useMemo(() => {
     if (!connectorSelection.data?.connectorIds?.length) return [];
     const selectedSet = new Set(connectorSelection.data.connectorIds);
-    const available = connectorSelection.availableIds;
     // 与弹出列表共用内置沉底规则，再截取最多三个已启用图标。
-    return orderConnectorsBuiltinLast(connectorCatalog.items.filter(
-      (item) =>
-        selectedSet.has(item.id) && (!available || available.includes(item.id)),
-    ));
+    return orderConnectorsBuiltinLast(connectorCatalog.items.filter(item => selectedSet.has(item.id)));
   }, [
     connectorSelection.data?.connectorIds,
-    connectorSelection.availableIds,
     connectorCatalog.items,
   ]);
 

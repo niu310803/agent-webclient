@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { ApiError, cancelConnectorAuth, connectConnector, getConnectorAuthStatus, getConnectorConnection, logoutConnectorAuth, startConnectorAuth } from "@/shared/data";
+import { ApiError, cancelConnectorAuth, connectConnector, getConnectorAuthStatus, getConnectorConnection, logoutConnectorAuth, prepareConnector, startConnectorAuth } from "@/shared/data";
 import type { ConnectorAuthSession, ConnectorSummary } from "@/shared/data";
 import { message } from "antd";
 import { I18nProvider } from "@/shared/i18n";
@@ -11,7 +11,7 @@ import { ConnectorComponents } from "./ConnectorComponents";
 jest.mock("@/shared/data", () => ({
   ApiError: jest.requireActual("@/shared/data/api/http").ApiError,
   getConnectorAuthStatus: jest.fn(), startConnectorAuth: jest.fn(), cancelConnectorAuth: jest.fn(), logoutConnectorAuth: jest.fn(),
-  getConnectorConnection: jest.fn(), connectConnector: jest.fn(),
+  getConnectorConnection: jest.fn(), connectConnector: jest.fn(), prepareConnector: jest.fn(),
 }));
 const item: ConnectorSummary = { id: "configured-cli", name: "Configured CLI", version: "1.0", type: "cli", authMode: "self", hasCli: true, hasMcp: false, hasBin: true, skills: [] };
 const tokenItem: ConnectorSummary = { ...item, authMode: "token", tokenSchema: { fields: [{ key: "API_KEY", label: "API Key", type: "password", required: true }] } };
@@ -59,6 +59,30 @@ it("shows CLI preparation independently of account authorization", async () => {
   await mount();
   expect(container.textContent).toContain("CLI 已就绪");
   expect(button("登录")).toBeDefined();
+});
+
+it.each(["pending", "failed", "canceled"] as const)("prepares a signed-out OneID CLI from %s in the overview", async initial => {
+  let status: "pending" | "failed" | "canceled" | "preparing" | "ready" = initial;
+  jest.mocked(getConnectorConnection).mockImplementation(async id => ({ code: 0, msg: "", data: {
+    connectorId: id, configured: false, configurationRequired: true, readiness: "configuration_required",
+    authentication: response("unauthorized").data, preparation: { connectorId: id, status },
+    capabilities: { canConnect: true, canDisconnect: true, canCheck: true, authMode: "oneid", authBrowser: "system", hasCli: true, hasMcp: false },
+  } }));
+  jest.mocked(prepareConnector).mockImplementation(async id => {
+    status = "preparing";
+    return { code: 0, msg: "", data: { connectorId: id, status } };
+  });
+  await mount({ ...item, authMode: "oneid" });
+  expect(prepareConnector).not.toHaveBeenCalled();
+  await click(initial === "pending" ? "准备 CLI" : "重新准备 CLI");
+  expect(container.textContent).toContain("正在准备 CLI");
+  status = "ready";
+  await act(async () => jest.advanceTimersByTime(2_000));
+  expect(container.textContent).toContain("CLI 已就绪");
+  expect(container.textContent).toContain("未登录");
+  expect(button("准备 CLI")).toBeUndefined();
+  expect(prepareConnector).toHaveBeenCalledTimes(1);
+  expect(startConnectorAuth).not.toHaveBeenCalled();
 });
 
 it.each(["self"] as const)("offers a safe manual link for authMode=%s and only displays success after server confirmation", async mode => {
@@ -305,7 +329,7 @@ it("removes expired links while retaining an explicit retry action", async () =>
 });
 
 it.each(["zh-CN","en-US"] as const)("Desktop no_auth has no configuration workflow in %s",async locale=>{
- await mount({...item,id:"builtin.desktop",type:"native",hasNative:true,hasCli:false,authMode:"none",builtin:true,readOnly:true},locale);
+ await mount({...item,id:"builtin.platform-control",type:"native",hasNative:true,hasCli:false,authMode:"none",builtin:true,readOnly:true},locale);
  expect(container.textContent).toContain(locale==="zh-CN"?"无需配置":"No configuration required");
  expect(container.textContent).not.toContain(locale==="zh-CN"?"检查中":"Checking");
  expect(container.querySelectorAll("button")).toHaveLength(0);
